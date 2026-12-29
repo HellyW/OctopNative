@@ -410,7 +410,7 @@ final class ChatViewModel: ObservableObject {
         return result
     }
 
-    private static func attachToolResult(
+    private nonisolated static func attachToolResult(
         name: String, id: String, output: String, isError: Bool,
         to messages: inout [DisplayMessage]
     ) {

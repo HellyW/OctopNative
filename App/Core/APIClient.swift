@@ -104,7 +104,7 @@ final class APIClient {
     }
 
     /// Percent-encodes one path component (bridge ids contain `:`).
-    static func encodeComponent(_ value: String) -> String {
+    nonisolated static func encodeComponent(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
