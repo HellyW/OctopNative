@@ -123,7 +123,7 @@ final class RealtimeClient: NSObject {
     /// The `session.update` body: semantic turns, built-in
     /// transcription, web search on, task functions when enabled.
     /// `smart_turn_v2` keeps side conversations out of the user's turn.
-    static func sessionConfig(
+    nonisolated static func sessionConfig(
         instructions: String,
         voice: String,
         vadThreshold: Double,

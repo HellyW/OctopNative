@@ -334,7 +334,7 @@ final class ChatViewModel: ObservableObject {
 
     /// Converts stored rows into display bubbles: tool rows fold into the
     /// preceding assistant bubble.
-    static func displayMessages(from history: [HistoryMessage]) -> [DisplayMessage] {
+    nonisolated static func displayMessages(from history: [HistoryMessage]) -> [DisplayMessage] {
         var result: [DisplayMessage] = []
         for message in history {
             if message.role == "tool" {

@@ -79,7 +79,7 @@ final class APIClient {
     /// Accepts `host`, `host:port`, `https://host/prefix/` etc. Adds
     /// `https://` when no scheme is present, strips trailing slashes,
     /// query and fragment. Returns nil for anything without a host.
-    static func normalizeBaseURL(_ raw: String) -> URL? {
+    nonisolated static func normalizeBaseURL(_ raw: String) -> URL? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !text.contains(" ") else { return nil }
         if !text.contains("://") {
@@ -110,7 +110,7 @@ final class APIClient {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
-    static func agentPath(_ agentId: String) -> String {
+    nonisolated static func agentPath(_ agentId: String) -> String {
         "/api/agents/" + encodeComponent(agentId)
     }
 
