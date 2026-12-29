@@ -25,6 +25,20 @@ final class ChatSocket {
     private var reconnectAttempt = 0
     private var subscribedThreadId: String?
     private(set) var isConnected = false
+    private(set) var state: ChatConnectionState = .disconnected
+    /// Notified on every connection phase change (main actor).
+    var onStateChange: ((ChatConnectionState) -> Void)?
+    /// Fired when a dropped socket reconnects (not on first connect),
+    /// so the owner can re-sync turn status and history.
+    var onReconnect: (() -> Void)?
+    private var hasConnectedOnce = false
+
+    private func setState(_ newState: ChatConnectionState) {
+        guard state != newState else { return }
+        state = newState
+        isConnected = newState == .connected
+        onStateChange?(newState)
+    }
 
     init(baseURL: URL, agentId: String, tokenProvider: @escaping @MainActor () -> String) {
         self.baseURL = baseURL
@@ -41,6 +55,7 @@ final class ChatSocket {
     func connect() {
         intentionalClose = false
         guard task == nil else { return }
+        setState(hasConnectedOnce ? .reconnecting : .connecting)
         openSocket()
     }
 
@@ -52,7 +67,7 @@ final class ChatSocket {
         reconnectTask = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
-        isConnected = false
+        setState(.disconnected)
     }
 
     private func socketURL() -> URL? {
@@ -64,11 +79,17 @@ final class ChatSocket {
     }
 
     private func openSocket() {
-        guard let url = socketURL() else { return }
+        guard task == nil else { return }
+        guard let url = socketURL() else {
+            setState(.failed)
+            return
+        }
         let socket = URLSession.shared.webSocketTask(with: url)
         task = socket
         socket.resume()
-        isConnected = true
+        // Not connected yet: the handshake may still be refused
+        // (often as a codeless close). The first received frame —
+        // normally the turn_status reply to subscribe — proves it.
         startPing()
         receiveLoop(on: socket)
         if let threadId = subscribedThreadId {
@@ -94,6 +115,14 @@ final class ChatSocket {
                 switch result {
                 case .success(let message):
                     self.reconnectAttempt = 0
+                    if self.state != .connected {
+                        let wasReconnect = self.hasConnectedOnce
+                        self.hasConnectedOnce = true
+                        self.setState(.connected)
+                        if wasReconnect {
+                            self.onReconnect?()
+                        }
+                    }
                     switch message {
                     case .string(let text):
                         if let data = text.data(using: .utf8) {
@@ -110,9 +139,11 @@ final class ChatSocket {
                 case .failure:
                     if self.task === socket {
                         self.task = nil
-                        self.isConnected = false
                         self.pingTask?.cancel()
                         self.pingTask = nil
+                        if !self.intentionalClose {
+                            self.setState(.reconnecting)
+                        }
                         self.scheduleReconnect()
                     }
                 }
@@ -136,6 +167,10 @@ final class ChatSocket {
 
     // MARK: - Sending
 
+    /// Sends one frame. Returns false synchronously when there is no
+    /// socket; an asynchronous send failure (dead socket that has
+    /// not surfaced a receive error yet) tears the socket down and
+    /// starts reconnect instead of silently dropping the frame.
     @discardableResult
     private func sendJSON(_ object: [String: Any]) -> Bool {
         guard let task,
@@ -143,7 +178,19 @@ final class ChatSocket {
               let text = String(data: data, encoding: .utf8) else {
             return false
         }
-        task.send(.string(text)) { _ in }
+        task.send(.string(text)) { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard let self, self.task === task else { return }
+                self.task = nil
+                self.pingTask?.cancel()
+                self.pingTask = nil
+                if !self.intentionalClose {
+                    self.setState(.reconnecting)
+                }
+                self.scheduleReconnect()
+            }
+        }
         return true
     }
 
@@ -166,6 +213,7 @@ final class ChatSocket {
     func sendUserTurn(
         text: String,
         threadId: String,
+        clientPendingId: String? = nil,
         attachments: [TurnAttachment] = [],
         model: String? = nil,
         reasoningMode: String? = nil,
@@ -177,7 +225,7 @@ final class ChatSocket {
         var frame: [String: Any] = [
             "type": "user_turn",
             "thread_id": threadId,
-            "client_pending_id": UUID().uuidString,
+            "client_pending_id": clientPendingId ?? UUID().uuidString,
         ]
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {

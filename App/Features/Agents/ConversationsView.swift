@@ -310,12 +310,13 @@ struct ConversationsView: View {
                 method: "POST",
                 path: APIClient.agentPath(summary.agent.agentId) + "/read"
             )
+            // Local partial update only: a full reload here would
+            // flash the list and lose scroll position for one badge.
             if let index = summaries.firstIndex(where: { $0.id == summary.id }) {
                 withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
                     summaries[index].unreadCount = 0
                 }
             }
-            await load()
         } catch let error as APIError {
             errorMessage = error.displayMessage
         } catch {
@@ -419,9 +420,15 @@ struct ConversationRow: View {
                             .accessibilityLabel("已置顶")
                     }
                     if summary.turnActive {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .transition(.opacity)
+                        HStack(spacing: Theme.spacingXS) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("回复中")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .transition(.opacity)
+                        .accessibilityLabel("正在回复")
                     }
                     Spacer()
                     if let lastActive = summary.lastActive {

@@ -52,6 +52,8 @@ struct DisplayMessage: Identifiable, Equatable {
     var sendFailed: Bool = false
     /// Waiting in the local send queue (turn busy / HITL pending).
     var isQueued: Bool = false
+    /// Delivery state for local user messages; history rows are .sent.
+    var sendState: MessageSendState = .sent
 
     var isUser: Bool { role == "user" }
 }
@@ -91,6 +93,8 @@ final class ChatViewModel: ObservableObject {
     /// is not published, so a 1 s poll mirrors it here; a drop shows
     /// as `.reconnecting` until the socket's backoff reopens it.
     @Published private(set) var isSocketConnected = true
+    @Published private(set) var connectionState: ChatConnectionState = .disconnected
+    @Published private(set) var isCancelling = false
     /// Short-lived mood (`.done` / `.error`) shown for ~2 s after a
     /// turn ends, then the derived mood takes over again.
     @Published private(set) var transientMood: AvatarMood?
@@ -105,6 +109,12 @@ final class ChatViewModel: ObservableObject {
     private var loadedHistoryIDs: Set<String> = []
     private var streamingMessageID: String?
     private var pendingEchoText: String?
+    /// Local message awaiting its server echo / turn start.
+    private var pendingEchoMessageId: String?
+    /// HITL pauses already answered, so a history restore of the
+    /// same pending_id can never be answered twice.
+    private var answeredHitlIds: Set<String> = []
+    private var cancelTimeoutTask: Task<Void, Never>?
     private var didStart = false
     /// Payloads of local user messages, for resend after a failure.
     private var sentPayloads: [String: (text: String, attachments: [TurnAttachment])] = [:]
@@ -153,6 +163,21 @@ final class ChatViewModel: ObservableObject {
     /// locally and send automatically when the turn ends.
     var canCompose: Bool {
         !isAnsweringHitl
+    }
+
+    /// Derived turn phase for display; see ChatTurnState.derive.
+    var turnState: ChatTurnState {
+        let streaming = messages.last(where: { $0.isStreaming })
+        let hasContent = streaming.map {
+            !$0.text.isEmpty || !$0.reasoning.isEmpty || !$0.tools.isEmpty
+        } ?? false
+        return ChatTurnState.derive(
+            isBusy: isBusy,
+            hasPendingHitl: pendingHitl != nil,
+            isCancelling: isCancelling,
+            turnHadError: turnHadError,
+            hasStreamedContent: hasContent
+        )
     }
 
     /// Header avatar/capsule state, derived from turn state only —
@@ -207,6 +232,8 @@ final class ChatViewModel: ObservableObject {
 
     func stop() {
         flushStreamBuffers()
+        cancelTimeoutTask?.cancel()
+        cancelTimeoutTask = nil
         connectionPollTask?.cancel()
         connectionPollTask = nil
         clearTransientMood()
@@ -223,6 +250,13 @@ final class ChatViewModel: ObservableObject {
             self?.session?.api?.token ?? ""
         }
         self.socket = socket
+        socket.onStateChange = { [weak self] state in
+            self?.connectionState = state
+            self?.isSocketConnected = state == .connected
+        }
+        socket.onReconnect = { [weak self] in
+            self?.resyncAfterReconnect()
+        }
         socket.connect()
         frameTask = Task { [weak self] in
             for await frame in socket.frames {
@@ -243,6 +277,24 @@ final class ChatViewModel: ObservableObject {
                     self.isSocketConnected = connected
                 }
             }
+        }
+    }
+
+    /// Reconnect recovery: the socket already re-subscribed (its
+    /// turn_status reply calibrates busy); sync the newest history
+    /// page too, merging instead of replacing local state. A queued
+    /// turn only drains once the thread is confirmed idle — the
+    /// original user_turn is never resent automatically.
+    private func resyncAfterReconnect() {
+        Task { await loadHistory() }
+    }
+
+    /// Foreground return: re-subscribe for a fresh turn_status and,
+    /// when idle, refresh history. Safe to call repeatedly.
+    func resync() {
+        socket?.subscribe(threadId: thread.threadId)
+        if !isBusy {
+            Task { await loadHistory() }
         }
     }
 
@@ -297,17 +349,76 @@ final class ChatViewModel: ObservableObject {
 
     private func applyNewestPage(_ page: HistoryPage) {
         loadedHistoryIDs = Set(page.messages.map { $0.stableID })
-        messages = Self.displayMessages(from: page.messages)
+        let history = Self.displayMessages(from: page.messages)
+        // Merge, never wholesale-replace: local queued / sending /
+        // failed bubbles and a live streaming bubble survive a
+        // history refresh (turn end, reconnect, foreground).
+        let keepStreaming = page.turnActive || isBusy
+        messages = Self.mergeNewest(
+            history: history, local: messages, keepStreaming: keepStreaming
+        )
+        if let streamingMessageID,
+           !messages.contains(where: { $0.id == streamingMessageID }) {
+            self.streamingMessageID = nil
+        }
         hasMoreHistory = page.hasMore
         nextOffset = Self.pageLimit
         if page.turnActive {
             isBusy = true
             ensureStreamingMessage()
         }
-        if let hitl = page.hitlPending, !hitl.pendingId.isEmpty {
+        if let hitl = page.hitlPending, !hitl.pendingId.isEmpty,
+           !answeredHitlIds.contains(hitl.pendingId) {
             pendingHitl = hitl
             isBusy = true
         }
+    }
+
+    /// Newest history page + local-only messages. A local user
+    /// bubble is dropped only when history already carries it
+    /// (matched by id, or — for a sent bubble — by identical text
+    /// with no attachments, since the server assigns its own id);
+    /// queued and failed bubbles are always kept. Order: history
+    /// first, then kept locals in their original order.
+    nonisolated static func mergeNewest(
+        history: [DisplayMessage],
+        local: [DisplayMessage],
+        keepStreaming: Bool
+    ) -> [DisplayMessage] {
+        let historyIds = Set(history.map { $0.id })
+        var historyUserTexts: [String: Int] = [:]
+        for message in history where message.isUser {
+            historyUserTexts[message.text, default: 0] += 1
+        }
+        var kept: [DisplayMessage] = []
+        for message in local {
+            if historyIds.contains(message.id) {
+                continue
+            }
+            if message.isStreaming {
+                if keepStreaming {
+                    kept.append(message)
+                }
+                continue
+            }
+            guard message.isUser else { continue }
+            if message.isQueued || message.sendFailed
+                || message.sendState == .queued
+                || message.sendState == .failed {
+                kept.append(message)
+                continue
+            }
+            // Sent/sending local bubble: drop when history has the
+            // same text (consume one match per bubble so identical
+            // repeated sends are not over-merged).
+            if message.attachments.isEmpty,
+               let count = historyUserTexts[message.text], count > 0 {
+                historyUserTexts[message.text] = count - 1
+                continue
+            }
+            kept.append(message)
+        }
+        return history + kept
     }
 
     func loadEarlier() async {
@@ -324,7 +435,10 @@ final class ChatViewModel: ObservableObject {
             for message in fresh {
                 loadedHistoryIDs.insert(message.stableID)
             }
-            messages = Self.displayMessages(from: fresh) + messages
+            let existingIds = Set(messages.map { $0.id })
+            let earlier = Self.displayMessages(from: fresh)
+                .filter { !existingIds.contains($0.id) }
+            messages = earlier + messages
         } catch let error as APIError {
             errorMessage = error.displayMessage
         } catch {
@@ -537,7 +651,8 @@ final class ChatViewModel: ObservableObject {
         messages.append(DisplayMessage(
             id: messageId, role: "user", text: text,
             reasoning: "", tools: [], attachments: displays,
-            isStreaming: false, errorText: nil, isQueued: true
+            isStreaming: false, errorText: nil, isQueued: true,
+            sendState: .queued
         ))
         sentPayloads[messageId] = (text: text, attachments: attachments)
         queuedTurns.append((messageId: messageId, text: text,
@@ -592,15 +707,17 @@ final class ChatViewModel: ObservableObject {
             messages[index].sendFailed = false
             messages[index].errorText = nil
             messages[index].isQueued = false
+            messages[index].sendState = .sending
         } else {
             messages.append(DisplayMessage(
                 id: messageId, role: "user", text: text,
                 reasoning: "", tools: [], attachments: displays,
-                isStreaming: false, errorText: nil
+                isStreaming: false, errorText: nil, sendState: .sending
             ))
         }
         sentPayloads[messageId] = (text: text, attachments: attachments)
         pendingEchoText = text.isEmpty ? nil : text
+        pendingEchoMessageId = messageId
         turnHadError = false
         clearTransientMood()
         isBusy = true
@@ -612,6 +729,7 @@ final class ChatViewModel: ObservableObject {
         let sent = socket?.sendUserTurn(
             text: text,
             threadId: thread.threadId,
+            clientPendingId: messageId,
             attachments: attachments,
             model: selectedModelRef == agent.defaultModel ? nil : selectedModelRef,
             reasoningMode: reasoningMode,
@@ -629,12 +747,19 @@ final class ChatViewModel: ObservableObject {
         pendingEchoText = nil
         if let index = messages.firstIndex(where: { $0.id == messageId }) {
             messages[index].sendFailed = true
+            messages[index].sendState = .failed
         }
+        pendingEchoMessageId = nil
     }
 
     /// Resends a failed local user message with its attachments.
+    /// Guarded by canSend + sendFailed so a double tap cannot
+    /// submit the same turn twice; the same client_pending_id
+    /// (the local message id) is reused on retry.
     func resend(messageId: String) {
-        guard canSend, let payload = sentPayloads[messageId] else { return }
+        guard canSend, let payload = sentPayloads[messageId],
+              messages.first(where: { $0.id == messageId })?.sendFailed == true
+        else { return }
         deliver(
             text: payload.text, attachments: payload.attachments,
             existingMessageId: messageId
@@ -708,11 +833,29 @@ final class ChatViewModel: ObservableObject {
     }
 
     func stopTurn() {
+        guard isBusy, !isCancelling else { return }
+        isCancelling = true
         socket?.cancel(threadId: thread.threadId)
         // HTTP stop as a fallback in case the socket is down.
-        guard let api = session?.api else { return }
-        let path = APIClient.threadPath(agentId: agent.agentId, threadId: thread.threadId) + "/cancel"
-        Task { try? await api.sendVoid(method: "POST", path: path) }
+        if let api = session?.api {
+            let path = APIClient.threadPath(agentId: agent.agentId, threadId: thread.threadId) + "/cancel"
+            Task { try? await api.sendVoid(method: "POST", path: path) }
+        }
+        // If turn.ended never arrives, ask for turn_status again
+        // instead of leaving the thread busy forever. The queue
+        // still waits for a confirmed idle state.
+        cancelTimeoutTask?.cancel()
+        cancelTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard let self, !Task.isCancelled, self.isCancelling else { return }
+            self.socket?.subscribe(threadId: self.thread.threadId)
+        }
+    }
+
+    private func clearCancelling() {
+        isCancelling = false
+        cancelTimeoutTask?.cancel()
+        cancelTimeoutTask = nil
     }
 
     // MARK: - HITL
@@ -724,6 +867,9 @@ final class ChatViewModel: ObservableObject {
         // The pause is resolved server-side once streaming starts; the
         // card must not be answerable twice.
         pendingHitl = nil
+        if !hitl.pendingId.isEmpty {
+            answeredHitlIds.insert(hitl.pendingId)
+        }
         turnHadError = false
         clearTransientMood()
         isBusy = true
@@ -902,6 +1048,7 @@ final class ChatViewModel: ObservableObject {
             guard isForThisThread(threadId) else { return }
             if let pendingEchoText, pendingEchoText == content {
                 self.pendingEchoText = nil
+                markPendingEchoSent()
                 return
             }
             if !content.isEmpty {
@@ -913,6 +1060,7 @@ final class ChatViewModel: ObservableObject {
             }
         case .turnStarted(_, let threadId), .turnResumed(let threadId):
             guard isForThisThread(threadId) else { return }
+            markPendingEchoSent()
             turnHadError = false
             clearTransientMood()
             isBusy = true
@@ -925,6 +1073,7 @@ final class ChatViewModel: ObservableObject {
             // Busy clears on turn.ended, not here.
         case .turnEnded(_, _, let threadId):
             guard isForThisThread(threadId) else { return }
+            clearCancelling()
             let wasBusy = isBusy
             finishStreaming()
             if pendingHitl == nil {
@@ -934,6 +1083,7 @@ final class ChatViewModel: ObservableObject {
                 }
             }
             pendingEchoText = nil
+            pendingEchoMessageId = nil
             markRead()
             // The stored prompt+answer now exist; refresh the newest page
             // unless the user paged deep into history.
@@ -946,6 +1096,7 @@ final class ChatViewModel: ObservableObject {
                 isBusy = true
                 ensureStreamingMessage()
             } else if pendingHitl == nil {
+                clearCancelling()
                 finishStreaming()
                 isBusy = false
             }
@@ -972,6 +1123,14 @@ final class ChatViewModel: ObservableObject {
             }
         case .pong, .unknown, .dashboardPush:
             break
+        }
+    }
+
+    private func markPendingEchoSent() {
+        guard let pendingEchoMessageId else { return }
+        self.pendingEchoMessageId = nil
+        if let index = messages.firstIndex(where: { $0.id == pendingEchoMessageId }) {
+            messages[index].sendState = .sent
         }
     }
 

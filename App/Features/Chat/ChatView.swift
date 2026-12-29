@@ -33,6 +33,7 @@ struct ChatView: View {
 private struct ChatContentView: View {
     @EnvironmentObject private var session: AppSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var viewModel: ChatViewModel
     @StateObject private var dictation = SpeechDictation()
     @StateObject private var ttsPlayer = TTSPlayer()
@@ -46,6 +47,11 @@ private struct ChatContentView: View {
     @State private var showingThreads = false
     @State private var showingDetail = false
     @State private var dictationPulse = false
+    /// Smart scroll: follow new content only near the bottom.
+    @State private var isNearBottom = true
+    @State private var hasNewBelow = false
+    @State private var firstMessageId: String?
+    @State private var lastMessageId: String?
 
     init(
         agent: AgentSummary,
@@ -63,7 +69,7 @@ private struct ChatContentView: View {
     var onSelectThread: (ThreadSummary) -> Void
 
     private var draftKey: String {
-        "draft." + agent.agentId + "." + thread.threadId
+        DraftStore.key(agentId: agent.agentId, threadId: thread.threadId)
     }
 
     var body: some View {
@@ -81,6 +87,11 @@ private struct ChatContentView: View {
                 .transition(
                     .move(edge: .bottom).combined(with: .opacity)
                 )
+            }
+            if viewModel.connectionState == .reconnecting
+                || viewModel.connectionState == .failed {
+                connectionBanner
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !viewModel.pendingAttachments.isEmpty {
                 pendingAttachmentStrip
@@ -119,6 +130,11 @@ private struct ChatContentView: View {
                 UserDefaults.standard.removeObject(forKey: draftKey)
             } else {
                 UserDefaults.standard.set(newValue, forKey: draftKey)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                viewModel.resync()
             }
         }
         .onChange(of: dictation.transcript) { _, transcript in
@@ -387,6 +403,13 @@ private struct ChatContentView: View {
                     Color.clear
                         .frame(height: 1)
                         .id("bottom-anchor")
+                        .onAppear {
+                            isNearBottom = true
+                            hasNewBelow = false
+                        }
+                        .onDisappear {
+                            isNearBottom = false
+                        }
                 }
                 .padding(.horizontal, Theme.spacingL)
                 .padding(.vertical, Theme.spacingM)
@@ -396,16 +419,98 @@ private struct ChatContentView: View {
                 )
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: viewModel.messages.count) { _, _ in
-                scrollToBottom(proxy)
+            .overlay(alignment: .bottomTrailing) {
+                if !isNearBottom {
+                    Button {
+                        Haptics.light()
+                        hasNewBelow = false
+                        isNearBottom = true
+                        scrollToBottom(proxy)
+                    } label: {
+                        Label(
+                            hasNewBelow ? "有新消息" : "回到底部",
+                            systemImage: "arrow.down"
+                        )
+                        .font(.caption.bold())
+                        .padding(.horizontal, Theme.spacingM)
+                        .frame(minHeight: Theme.minTouchTarget)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(
+                                Color.primary.opacity(0.08), lineWidth: 1
+                            )
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .padding(Theme.spacingM)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            .animation(
+                Theme.standard(reduceMotion: reduceMotion),
+                value: isNearBottom
+            )
+            .onChange(of: viewModel.messages.count) { oldCount, newCount in
+                // Prepending older history grows the count, changes
+                // the first message and keeps the last one: never
+                // yank to bottom or flag new messages for that.
+                let grew = newCount > oldCount
+                let prepended = grew
+                    && viewModel.messages.first?.id != firstMessageId
+                    && viewModel.messages.last?.id == lastMessageId
+                    && lastMessageId != nil
+                let lastIsOwn = viewModel.messages.last?.isUser == true
+                if ChatScrollPolicy.shouldFollow(
+                    isNearBottom: isNearBottom,
+                    lastMessageIsOwn: lastIsOwn && grew,
+                    prependedHistory: prepended
+                ) {
+                    scrollToBottom(proxy)
+                } else if grew && !prepended && !isNearBottom {
+                    hasNewBelow = true
+                }
+                firstMessageId = viewModel.messages.first?.id
+                lastMessageId = viewModel.messages.last?.id
+            }
+            .onChange(of: viewModel.messages.last?.id) { _, _ in
+                if isNearBottom {
+                    scrollToBottom(proxy)
+                }
             }
             .onChange(of: viewModel.messages.last?.text) { _, _ in
-                scrollToBottom(proxy)
+                if isNearBottom {
+                    scrollToBottom(proxy)
+                } else if viewModel.isBusy {
+                    hasNewBelow = true
+                }
             }
             .onChange(of: viewModel.pendingHitl) { _, _ in
+                if isNearBottom {
+                    scrollToBottom(proxy)
+                }
+            }
+            .onAppear {
                 scrollToBottom(proxy)
             }
         }
+    }
+
+    /// Shown while the socket is down: the turn keeps running
+    /// server-side, reconnect + turn_status + history merge restore
+    /// the exact state. Nothing is resent automatically.
+    private var connectionBanner: some View {
+        HStack(spacing: Theme.spacingS) {
+            ProgressView()
+                .controlSize(.small)
+            Text("连接已断开，正在重连…正在执行的任务不会取消")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.horizontal, Theme.spacingM)
+        .padding(.vertical, Theme.spacingS)
+        .background(Theme.warningBackground)
     }
 
     /// New messages fade in with a slight rise; Reduce Motion keeps
@@ -633,12 +738,19 @@ private struct ChatContentView: View {
                     Haptics.light()
                     viewModel.stopTurn()
                 } label: {
-                    Image(systemName: "stop.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(Theme.destructive)
-                        .minTouchTarget()
+                    if viewModel.isCancelling {
+                        ProgressView()
+                            .controlSize(.regular)
+                            .minTouchTarget()
+                    } else {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(Theme.destructive)
+                            .minTouchTarget()
+                    }
                 }
-                .accessibilityLabel("停止回复")
+                .disabled(viewModel.isCancelling)
+                .accessibilityLabel(viewModel.isCancelling ? "正在停止" : "停止回复")
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
             } else {
                 Button {
@@ -853,6 +965,11 @@ private struct MessageRow: View {
                     Label("重新发送", systemImage: "arrow.clockwise")
                 }
             }
+            if !message.text.isEmpty {
+                ShareLink(item: message.text) {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                }
+            }
             if message.isQueued {
                 Button(role: .destructive) {
                     onCancelQueued()
@@ -921,6 +1038,11 @@ private struct MessageRow: View {
                     AttachmentView(
                         agentId: agentId, attachment: attachment, onDarkBubble: true
                     )
+                }
+                if message.sendState == .sending {
+                    Text("发送中…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 if message.isQueued {
                     Text("排队中，上一条回复完自动发送 · 长按取消")
@@ -1009,7 +1131,13 @@ private struct ToolCallRow: View {
         DisclosureGroup(isExpanded: $isExpanded) {
             VStack(alignment: .leading, spacing: Theme.spacingS) {
                 if !tool.argsText.isEmpty {
-                    Text(tool.argsText)
+                    if !tool.isFinished
+                        && !ToolArgsFormatter.isCompleteJSON(tool.argsText) {
+                        Text("参数生成中…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(ToolArgsFormatter.displayText(tool.argsText))
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1036,6 +1164,13 @@ private struct ToolCallRow: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                Text(tool.isFinished
+                     ? (tool.isError ? "失败" : "完成")
+                     : "执行中")
+                    .font(.caption2)
+                    .foregroundStyle(
+                        tool.isError ? Theme.destructive : Color.secondary
+                    )
                 if !tool.isFinished {
                     ProgressView()
                         .controlSize(.mini)

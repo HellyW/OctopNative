@@ -655,3 +655,175 @@ final class CommonSupportTests: XCTestCase {
         XCTAssertNotNil(dict.jsonDict("nested"))
     }
 }
+
+// MARK: - Chat experience overhaul (2026-12-30)
+
+final class ChatStateDerivationTests: XCTestCase {
+    func testTurnStatePriority() {
+        XCTAssertEqual(
+            ChatTurnState.derive(isBusy: false, hasPendingHitl: false,
+                                 isCancelling: false, turnHadError: false,
+                                 hasStreamedContent: false),
+            .idle)
+        XCTAssertEqual(
+            ChatTurnState.derive(isBusy: true, hasPendingHitl: false,
+                                 isCancelling: false, turnHadError: false,
+                                 hasStreamedContent: false),
+            .starting)
+        XCTAssertEqual(
+            ChatTurnState.derive(isBusy: true, hasPendingHitl: false,
+                                 isCancelling: false, turnHadError: false,
+                                 hasStreamedContent: true),
+            .running)
+        XCTAssertEqual(
+            ChatTurnState.derive(isBusy: true, hasPendingHitl: true,
+                                 isCancelling: true, turnHadError: false,
+                                 hasStreamedContent: true),
+            .waitingApproval)
+        XCTAssertEqual(
+            ChatTurnState.derive(isBusy: true, hasPendingHitl: false,
+                                 isCancelling: true, turnHadError: false,
+                                 hasStreamedContent: true),
+            .cancelling)
+        XCTAssertEqual(
+            ChatTurnState.derive(isBusy: false, hasPendingHitl: false,
+                                 isCancelling: false, turnHadError: true,
+                                 hasStreamedContent: false),
+            .failed)
+    }
+
+    func testDraftKeyIsPerAgentAndThread() {
+        XCTAssertEqual(
+            DraftStore.key(agentId: "a1", threadId: "t1"), "draft.a1.t1")
+        XCTAssertNotEqual(
+            DraftStore.key(agentId: "a1", threadId: "t1"),
+            DraftStore.key(agentId: "a1", threadId: "t2"))
+        XCTAssertNotEqual(
+            DraftStore.key(agentId: "a1", threadId: "t1"),
+            DraftStore.key(agentId: "a2", threadId: "t1"))
+    }
+
+    func testScrollPolicy() {
+        XCTAssertTrue(ChatScrollPolicy.shouldFollow(
+            isNearBottom: true, lastMessageIsOwn: false,
+            prependedHistory: false))
+        XCTAssertFalse(ChatScrollPolicy.shouldFollow(
+            isNearBottom: false, lastMessageIsOwn: false,
+            prependedHistory: false))
+        XCTAssertTrue(ChatScrollPolicy.shouldFollow(
+            isNearBottom: false, lastMessageIsOwn: true,
+            prependedHistory: false))
+        XCTAssertFalse(ChatScrollPolicy.shouldFollow(
+            isNearBottom: true, lastMessageIsOwn: true,
+            prependedHistory: true))
+    }
+
+    func testToolArgsFormatting() {
+        XCTAssertTrue(ToolArgsFormatter.isCompleteJSON("{\"a\":1}"))
+        XCTAssertFalse(ToolArgsFormatter.isCompleteJSON("{\"a\":"))
+        XCTAssertFalse(ToolArgsFormatter.isCompleteJSON(""))
+        XCTAssertEqual(
+            ToolArgsFormatter.displayText("{\"b\":2,\"a\":1}"),
+            "{\n  \"a\" : 1,\n  \"b\" : 2\n}")
+        XCTAssertEqual(
+            ToolArgsFormatter.displayText("{\"a\":"),
+            "{\"a\":")
+    }
+}
+
+final class HistoryMergeTests: XCTestCase {
+    private func message(
+        _ id: String, role: String, text: String,
+        queued: Bool = false, failed: Bool = false,
+        streaming: Bool = false,
+        state: MessageSendState = .sent
+    ) -> DisplayMessage {
+        DisplayMessage(
+            id: id, role: role, text: text, reasoning: "", tools: [],
+            attachments: [], isStreaming: streaming, errorText: nil,
+            sendFailed: failed, isQueued: queued, sendState: state)
+    }
+
+    func testKeepsQueuedAndFailedLocals() {
+        let history = [message("h1", role: "user", text: "你好"),
+                       message("h2", role: "assistant", text: "您好")]
+        let local = history + [
+            message("local-1", role: "user", text: "下一条",
+                    queued: true, state: .queued),
+            message("local-2", role: "user", text: "失败的",
+                    failed: true, state: .failed),
+        ]
+        let merged = ChatViewModel.mergeNewest(
+            history: history, local: local, keepStreaming: false)
+        XCTAssertEqual(merged.map(\.id), ["h1", "h2", "local-1", "local-2"])
+    }
+
+    func testDropsSentLocalAlreadyInHistoryByTextOnce() {
+        let history = [message("h1", role: "user", text: "好"),
+                       message("h2", role: "assistant", text: "嗯")]
+        let local = [
+            message("local-1", role: "user", text: "好", state: .sent),
+            message("local-2", role: "user", text: "好", state: .sending),
+        ]
+        let merged = ChatViewModel.mergeNewest(
+            history: history, local: local, keepStreaming: false)
+        // One history match consumed once; the identical second
+        // send is not over-merged away.
+        XCTAssertEqual(merged.map(\.id), ["h1", "h2", "local-2"])
+    }
+
+    func testStreamingBubbleKeptOnlyWhileTurnActive() {
+        let history = [message("h1", role: "user", text: "问")]
+        let local = history + [
+            message("stream-1", role: "assistant", text: "答一半",
+                    streaming: true),
+        ]
+        XCTAssertEqual(
+            ChatViewModel.mergeNewest(
+                history: history, local: local, keepStreaming: true
+            ).map(\.id),
+            ["h1", "stream-1"])
+        XCTAssertEqual(
+            ChatViewModel.mergeNewest(
+                history: history, local: local, keepStreaming: false
+            ).map(\.id),
+            ["h1"])
+    }
+}
+
+final class MarkdownBlockTests: XCTestCase {
+    func testHeadingListQuoteRule() {
+        let blocks = MarkdownText.blocks(
+            of: "# 标题\n\n- 一\n- 二\n\n> 引用\n\n---\n\n正文")
+        XCTAssertEqual(blocks, [
+            .heading(level: 1, text: "标题"),
+            .list(items: ["一", "二"], ordered: false),
+            .quote("引用"),
+            .rule,
+            .paragraph("正文"),
+        ])
+    }
+
+    func testOrderedListAndTable() {
+        let blocks = MarkdownText.blocks(
+            of: "1. 甲\n2. 乙\n\n| 列A | 列B |\n| --- | --- |\n| 1 | 2 |")
+        XCTAssertEqual(blocks, [
+            .list(items: ["甲", "乙"], ordered: true),
+            .table(header: ["列A", "列B"], rows: [["1", "2"]]),
+        ])
+    }
+
+    func testCodeLanguageAndUnclosedFence() {
+        XCTAssertEqual(
+            MarkdownText.blocks(of: "```swift\nlet a = 1\n```"),
+            [.code(language: "swift", code: "let a = 1")])
+        XCTAssertEqual(
+            MarkdownText.blocks(of: "```\npartial"),
+            [.code(language: nil, code: "partial")])
+    }
+
+    func testPartialTableStaysParagraph() {
+        let blocks = MarkdownText.blocks(of: "| 列A | 列B |")
+        XCTAssertEqual(blocks, [.paragraph("| 列A | 列B |")])
+    }
+}
