@@ -1,7 +1,7 @@
 import Foundation
 
 /// Fatal call failures; the call screen explains each in plain words.
-enum CallErrorCode: String, Equatable, Sendable {
+enum CallErrorCode: String, Equatable, Sendable, Error {
     case keyRequired
     case keyInvalid
     case keyNoBalance
