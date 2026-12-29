@@ -30,6 +30,10 @@ final class AppSession: ObservableObject {
     var isForeground = true
 
     private var sessionSocket: SessionSocket?
+    /// Per-server capability verdicts (greyed + upgrade guidance).
+    let capabilities = CapabilityStore()
+    /// Session socket for the connect-apps probe page.
+    var probeSocket: SessionSocket? { sessionSocket }
 
     private(set) var api: APIClient?
 
@@ -198,6 +202,9 @@ final class AppSession: ObservableObject {
 
     private func startNotifications() {
         guard let api else { return }
+        capabilities.configure(
+            server: api.baseURL.absoluteString,
+            username: user?.username ?? savedUsername)
         sessionSocket?.disconnect()
         let socket = SessionSocket(baseURL: api.baseURL) { [weak self] in
             self?.api?.token ?? ""
@@ -208,6 +215,9 @@ final class AppSession: ObservableObject {
             if !self.isForeground, !text.isEmpty {
                 LocalNotifier.post(title: agentName ?? "Octop", body: text)
             }
+        }
+        socket.onDevicePresence = { [weak self] in
+            self?.capabilities.mark(.connectApps, .supported)
         }
         sessionSocket = socket
         socket.connect()

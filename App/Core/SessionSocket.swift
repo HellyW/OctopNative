@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UserNotifications
 
 /// Session socket: `WS /api/notifications/ws?token=…` — one per app
@@ -8,8 +9,19 @@ import UserNotifications
 /// share this socket on newer servers decode to `.unknown` and are
 /// ignored in this version.
 @MainActor
-final class SessionSocket {
+final class SessionSocket: ObservableObject {
     var onDashboardPush: (@MainActor (String?, String?, String, String?) -> Void)?
+    /// Fired when a device_tool_call proves server presence.
+    var onDevicePresence: (@MainActor () -> Void)?
+
+    @Published private(set) var isConnected = false
+    /// Connect-apps probe state (see DeviceProbeLogic). The probe
+    /// registers only while its page is open — never resident.
+    @Published private(set) var probeRegistered = false
+    @Published private(set) var presenceCallReceived = false
+    @Published private(set) var lastProbeCallName: String?
+    @Published private(set) var lastProbeCallAt: Date?
+    private var probeActive = false
 
     private let baseURL: URL
     private let tokenProvider: @MainActor () -> String
@@ -33,6 +45,8 @@ final class SessionSocket {
 
     func disconnect() {
         intentionalClose = true
+        isConnected = false
+        probeRegistered = false
         pingTask?.cancel()
         pingTask = nil
         reconnectTask?.cancel()
@@ -78,6 +92,34 @@ final class SessionSocket {
         task.send(.string(text)) { _ in }
     }
 
+    private func sendJSON(_ object: [String: Any]) {
+        guard let task,
+              let data = try? JSONSerialization.data(withJSONObject: object),
+              let text = String(data: data, encoding: .utf8) else {
+            return
+        }
+        task.send(.string(text)) { _ in }
+    }
+
+    /// Open the probe: register the harmless confirmation-gated
+    /// tool. Re-registers automatically after a reconnect while
+    /// the probe page stays open.
+    func startDeviceProbe() {
+        probeActive = true
+        sendJSON(DeviceProbeLogic.registerPayload(probing: true))
+        probeRegistered = task != nil
+    }
+
+    /// Close the probe: unregister (empty list). Presence evidence
+    /// already gathered is kept for the capability store.
+    func stopDeviceProbe() {
+        probeActive = false
+        if probeRegistered {
+            sendJSON(DeviceProbeLogic.registerPayload(probing: false))
+        }
+        probeRegistered = false
+    }
+
     private func receiveLoop(on socket: URLSessionWebSocketTask) {
         socket.receive { [weak self] result in
             Task { @MainActor in
@@ -85,6 +127,10 @@ final class SessionSocket {
                 switch result {
                 case .success(let message):
                     self.reconnectAttempt = 0
+                    self.isConnected = true
+                    if self.probeActive, !self.probeRegistered {
+                        self.startDeviceProbe()
+                    }
                     let data: Data?
                     switch message {
                     case .string(let text):
@@ -94,16 +140,31 @@ final class SessionSocket {
                     @unknown default:
                         data = nil
                     }
-                    if let data,
-                       case .dashboardPush(let agentId, let threadId, let text, let agentName)
-                        = ServerFrame.decode(from: data) {
-                        self.onDashboardPush?(agentId, threadId, text, agentName)
+                    if let data {
+                        if let call = DeviceProbeLogic.parseCall(from: data) {
+                            // Presence proven. Never execute a probe
+                            // call — refuse it safely and record it.
+                            self.presenceCallReceived = true
+                            self.lastProbeCallName = call.name
+                            self.lastProbeCallAt = Date()
+                            self.sendJSON(
+                                DeviceProbeLogic.refusalPayload(
+                                    callId: call.callId))
+                            self.onDevicePresence?()
+                        } else if case .dashboardPush(
+                            let agentId, let threadId, let text, let agentName
+                        ) = ServerFrame.decode(from: data) {
+                            self.onDashboardPush?(
+                                agentId, threadId, text, agentName)
+                        }
                     }
                     if self.task === socket {
                         self.receiveLoop(on: socket)
                     }
                 case .failure:
                     if self.task === socket {
+                        self.isConnected = false
+                        self.probeRegistered = false
                         self.task = nil
                         self.pingTask?.cancel()
                         self.pingTask = nil

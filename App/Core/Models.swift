@@ -764,6 +764,7 @@ enum ServerFrame: Equatable, Sendable {
     case user(content: String, threadId: String?)
     case turnStatus(active: Bool, threadId: String?)
     case dashboardPush(agentId: String?, threadId: String?, text: String, agentName: String?)
+    case deviceToolCall(callId: String, name: String, threadId: String?)
     case pong
     case unknown(type: String)
 
@@ -839,6 +840,12 @@ enum ServerFrame: Equatable, Sendable {
                 threadId: threadId,
                 text: dict.jsonString("text") ?? "",
                 agentName: dict.jsonString("agent_name")
+            )
+        case "device_tool_call":
+            return .deviceToolCall(
+                callId: dict.jsonString("call_id") ?? "",
+                name: dict.jsonString("name") ?? "",
+                threadId: threadId
             )
         case "pong":
             return .pong

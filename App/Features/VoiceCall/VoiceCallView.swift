@@ -139,7 +139,7 @@ struct VoiceCallView: View {
                 }
                 Text(engine.statusText)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .id(engine.statusText)
                     .transition(.opacity)
@@ -151,7 +151,7 @@ struct VoiceCallView: View {
             if engine.phase == .live || engine.phase == .reconnecting {
                 Text(engine.clockText)
                     .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .contentTransition(
                         .numericText(
                             value: Double(engine.elapsedSeconds)))
@@ -162,7 +162,7 @@ struct VoiceCallView: View {
                     ? "headphones" : (engine.speakerOn
                         ? "speaker.wave.2.fill" : "iphone"))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .transition(.opacity)
             }
             if engine.errorCode == .micDenied {
@@ -254,7 +254,7 @@ struct VoiceCallView: View {
             if visibleCaptions.isEmpty {
                 Text(engine.phase == .live ? "字幕会显示在这里" : " ")
                     .font(.footnote)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.textTertiary)
             }
             ForEach(visibleCaptions) { caption in
                 captionRow(caption)
@@ -272,8 +272,8 @@ struct VoiceCallView: View {
         .frame(maxWidth: .infinity)
         .padding(Theme.spacingL)
         .background(
-            RoundedRectangle(cornerRadius: Theme.radiusL, style: .continuous)
-                .fill(Color(.secondarySystemBackground).opacity(0.85)))
+            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+                .fill(Theme.overlaySubtle))
         .contentShape(Rectangle())
         // Swipe up to expand, down to collapse (the button above
         // stays for discoverability and VoiceOver).
@@ -309,10 +309,10 @@ struct VoiceCallView: View {
     private func captionRow(_ caption: CallCaption) -> some View {
         let speaker = Text(caption.isUser ? "我" : agent.name)
             .font(.caption.bold())
-            .foregroundStyle(caption.isUser ? Theme.accent : .secondary)
+            .foregroundStyle(caption.isUser ? Theme.textPrimary : Theme.textSecondary)
         let line = Text(caption.text)
             .font(.callout)
-            .foregroundStyle(caption.isFinal ? Color.primary : .secondary)
+            .foregroundStyle(caption.isFinal ? Theme.textPrimary : Theme.textSecondary)
         if dynamicTypeSize.isAccessibilitySize {
             // Stacked so neither the name nor the line truncates.
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
@@ -341,18 +341,18 @@ struct VoiceCallView: View {
                 Spacer()
                 Text(taskStatusText(task.status))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
             }
             if task.status == .running, !task.step.isEmpty {
                 Text("正在：" + task.step)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(2)
             }
             if !task.summary.isEmpty {
                 Text(task.summary)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(4)
             }
             if task.isActive {
@@ -362,14 +362,14 @@ struct VoiceCallView: View {
                             Haptics.success()
                             engine.confirmTaskOnScreen(approve: true)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .frame(minHeight: Theme.minTouchTarget)
+                        .buttonStyle(.primaryAction)
+                        .frame(maxWidth: 120, minHeight: Theme.minTouchTarget)
                         Button("拒绝") {
                             Haptics.warning()
                             engine.confirmTaskOnScreen(approve: false)
                         }
-                        .buttonStyle(.bordered)
-                        .frame(minHeight: Theme.minTouchTarget)
+                        .buttonStyle(.secondaryAction)
+                        .frame(maxWidth: 120, minHeight: Theme.minTouchTarget)
                     }
                     Spacer()
                     Button("取消任务", role: .destructive) {
@@ -384,8 +384,8 @@ struct VoiceCallView: View {
         }
         .padding(Theme.spacingL)
         .background(
-            RoundedRectangle(cornerRadius: Theme.radiusL, style: .continuous)
-                .fill(Color(.secondarySystemBackground).opacity(0.9)))
+            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+                .fill(Theme.overlaySubtle))
         .animation(
             Theme.standard(reduceMotion: reduceMotion), value: task.status)
     }
@@ -479,16 +479,16 @@ struct VoiceCallView: View {
             VStack(spacing: Theme.spacingS) {
                 Image(systemName: systemImage)
                     .font(.title3)
-                    .foregroundStyle(isOn ? Color.white : Color.primary)
+                    .foregroundStyle(isOn ? Theme.textInverse : Theme.textPrimary)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 56, height: 56)
                     .background(
                         Circle().fill(isOn
                             ? Theme.accent
-                            : Color(.secondarySystemBackground)))
+                            : Theme.overlaySubtle))
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
             }
             .frame(minWidth: Theme.minTouchTarget)
@@ -521,7 +521,7 @@ struct VoiceCallView: View {
                                 .foregroundStyle(.primary)
                             Text(voice.detail)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.textSecondary)
                         }
                         Spacer()
                         if voice.id == engine.voiceId {

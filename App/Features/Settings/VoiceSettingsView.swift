@@ -19,17 +19,19 @@ struct VoiceSettingsView: View {
         List {
             if isUnsupported {
                 Section {
-                    EmptyStateView(
-                        title: "暂不支持",
-                        systemImage: "waveform",
-                        message: "当前服务器没有语音配置接口。"
-                    )
+                    UnsupportedCapabilityView(
+                        capability: .voice, state: .unsupported
+                    ) {
+                        session.capabilities.reset(.voice)
+                        Task { await load() }
+                    }
+                    .listRowBackground(Color.clear)
                 }
             } else if isLoading && active == nil {
                 Section {
                     HStack(spacing: Theme.spacingS) {
                         ProgressView().controlSize(.small)
-                        Text("加载语音配置…").foregroundStyle(.secondary)
+                        Text("加载语音配置…").foregroundStyle(Theme.textSecondary)
                     }
                 }
             } else if let active {
@@ -47,7 +49,7 @@ struct VoiceSettingsView: View {
                     }
                     Text("聊天输入框的麦克风使用端侧识别，离线可用。")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 Section("语音合成（朗读）") {
                     optionRow(
@@ -105,7 +107,7 @@ struct VoiceSettingsView: View {
                     Text(title).foregroundStyle(.primary)
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 Spacer()
                 if selected {
@@ -137,9 +139,11 @@ struct VoiceSettingsView: View {
                 method: "GET", path: "/api/voice/providers"
             )) ?? []
             isUnsupported = false
+            session.capabilities.mark(.voice, .supported)
         } catch let error as APIError {
             if error.isMissingEndpoint {
                 isUnsupported = true
+                session.capabilities.mark(.voice, .unsupported)
             } else {
                 errorMessage = error.displayMessage
             }

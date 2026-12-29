@@ -13,6 +13,7 @@ struct KnowledgeListView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showingCreate = false
+    @State private var isUnsupported = false
     @State private var newName = ""
     @State private var newDescription = ""
     @State private var newShared = false
@@ -28,8 +29,18 @@ struct KnowledgeListView: View {
                 Section {
                     HStack(spacing: Theme.spacingS) {
                         ProgressView().controlSize(.small)
-                        Text("加载知识库…").foregroundStyle(.secondary)
+                        Text("加载知识库…").foregroundStyle(Theme.textSecondary)
                     }
+                }
+            } else if isUnsupported {
+                Section {
+                    UnsupportedCapabilityView(
+                        capability: .knowledge, state: .unsupported
+                    ) {
+                        session.capabilities.reset(.knowledge)
+                        Task { await load() }
+                    }
+                    .listRowBackground(Color.clear)
                 }
             } else if bases.isEmpty {
                 Section {
@@ -57,19 +68,19 @@ struct KnowledgeListView: View {
                                             .font(.caption2)
                                             .padding(.horizontal, Theme.spacingXS)
                                             .padding(.vertical, 2)
-                                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                                            .background(Theme.overlayPressed, in: Capsule())
                                     }
                                     if base.defaultOpen {
                                         Text("默认开启")
                                             .font(.caption2)
                                             .padding(.horizontal, Theme.spacingXS)
                                             .padding(.vertical, 2)
-                                            .background(Theme.accent.opacity(0.15), in: Capsule())
+                                            .background(Theme.overlayPressed, in: Capsule())
                                     }
                                 }
                                 Text(detailText(base))
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.textSecondary)
                                     .lineLimit(1)
                             }
                             .padding(.vertical, Theme.spacingXS)
@@ -115,7 +126,7 @@ struct KnowledgeListView: View {
                             .frame(minHeight: Theme.minTouchTarget)
                         TextField("描述（可选）", text: $newDescription, axis: .vertical)
                             .lineLimit(1...3)
-                        Toggle("共享给其他用户", isOn: $newShared)
+                        Toggle("共享给其他用户", isOn: $newShared).tint(Theme.switchOn)
                     }
                 }
                 .navigationTitle("新建知识库")
@@ -161,9 +172,16 @@ struct KnowledgeListView: View {
         )
         do {
             bases = try await api.send(method: "GET", path: "/api/knowledge-bases")
+            isUnsupported = false
+            session.capabilities.mark(.knowledge, .supported)
             errorMessage = nil
         } catch let error as APIError {
-            errorMessage = error.displayMessage
+            if error.isMissingEndpoint {
+                isUnsupported = true
+                session.capabilities.mark(.knowledge, .unsupported)
+            } else {
+                errorMessage = error.displayMessage
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -249,7 +267,7 @@ struct KnowledgeDocumentsView: View {
                 Section {
                     HStack(spacing: Theme.spacingS) {
                         ProgressView().controlSize(.small)
-                        Text("加载文档…").foregroundStyle(.secondary)
+                        Text("加载文档…").foregroundStyle(Theme.textSecondary)
                     }
                 }
             } else if documents.isEmpty {
@@ -373,14 +391,14 @@ struct KnowledgeDocumentsView: View {
     private func documentLabel(_ document: KnowledgeDocument) -> some View {
         HStack(spacing: Theme.spacingM) {
             Image(systemName: document.isDir ? "folder.fill" : "doc.text")
-                .foregroundStyle(document.isDir ? Theme.accent : Color.secondary)
+                .foregroundStyle(document.isDir ? Theme.accent : Theme.textSecondary)
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 Text(document.filename).lineLimit(1)
                 Text(detailText(document))
                     .font(.caption)
                     .foregroundStyle(
                         document.status == "failed"
-                            ? Theme.destructive : Color.secondary
+                            ? Theme.destructive : Theme.textSecondary
                     )
                     .lineLimit(1)
             }

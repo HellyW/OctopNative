@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showingLogoutConfirm = false
     @State private var isLoggingOut = false
+    @State private var capabilityTick = 0
 
     var body: some View {
         NavigationStack {
@@ -27,10 +28,11 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: Theme.spacingXS) {
                             Text(session.user?.displayTitle ?? "未登录")
                                 .font(.headline)
+                                .foregroundStyle(Theme.textPrimary)
                             if let user = session.user {
                                 Text(user.username + (user.role.map { " · \($0)" } ?? ""))
                                     .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.textSecondary)
                             }
                         }
                     }
@@ -41,27 +43,30 @@ struct SettingsView: View {
                     settingsLink("账号与偏好", systemImage: "person.crop.circle") {
                         AccountSettingsView()
                     }
-                    settingsLink("知识库", systemImage: "books.vertical") {
+                    capabilityLink(
+                        .knowledge, systemImage: "books.vertical"
+                    ) {
                         KnowledgeListView()
                     }
-                    settingsLink("定时任务", systemImage: "clock.badge") {
+                    capabilityLink(.cron, systemImage: "clock.badge") {
                         CronListView(initialAgentId: nil)
                     }
-                    settingsLink("用量统计", systemImage: "chart.bar") {
+                    capabilityLink(.usage, systemImage: "chart.bar") {
                         UsageView()
                     }
-                    settingsLink("语音", systemImage: "waveform") {
+                    capabilityLink(.voice, systemImage: "waveform") {
                         VoiceSettingsView()
                     }
                     settingsLink("语音通话", systemImage: "phone.fill") {
                         VoiceCallSettingsView()
                     }
+                    connectAppsLink
                 }
 
                 Section("服务器") {
                     LabeledContent("地址") {
                         Text(session.baseURL?.absoluteString ?? "—")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                             .lineLimit(
                                 dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                             .truncationMode(.middle)
@@ -104,6 +109,9 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .onReceive(session.capabilities.objectWillChange) { _ in
+                capabilityTick += 1
+            }
             .minimalBackButtonTitle()
             .confirmationDialog(
                 "退出登录？",
@@ -133,8 +141,87 @@ struct SettingsView: View {
         NavigationLink {
             destination()
         } label: {
-            Label(title, systemImage: systemImage)
+            HStack(spacing: Theme.spacingM) {
+                SettingsIconTile(systemImage: systemImage)
+                Text(title)
+                    .foregroundStyle(Theme.textPrimary)
+            }
+            .frame(minHeight: Theme.minTouchTarget)
+        }
+    }
+
+    /// Capability row: proven-unsupported servers get the greyed
+    /// treatment + upgrade caption, but the row stays tappable —
+    /// the feature is discoverable, the limit is the server's.
+    private func capabilityLink<Destination: View>(
+        _ capability: Capability,
+        systemImage: String,
+        @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        let state = session.capabilities.state(of: capability)
+        return NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: Theme.spacingM) {
+                SettingsIconTile(
+                    systemImage: systemImage,
+                    tint: state == .unsupported
+                        ? Theme.textTertiary : Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(capability.title)
+                        .foregroundStyle(
+                            state == .unsupported
+                                ? Theme.textSecondary : Theme.textPrimary)
+                    if state == .unsupported {
+                        Text("当前服务端不支持，请升级服务端")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+            }
+            .frame(minHeight: Theme.minTouchTarget)
+            .opacity(state == .unsupported ? 0.75 : 1.0)
+        }
+    }
+
+    /// Connect-apps entry: normal when presence is proven, greyed
+    /// with re-probe guidance while unproven/unsupported.
+    @ViewBuilder
+    private var connectAppsLink: some View {
+        _ = capabilityTick
+        let state = session.capabilities.state(of: .connectApps)
+        if let socket = session.probeSocket {
+            NavigationLink {
+                ConnectAppsProbeView(
+                    capabilities: session.capabilities, socket: socket)
+            } label: {
+                HStack(spacing: Theme.spacingM) {
+                    SettingsIconTile(
+                        systemImage: "apps.iphone",
+                        tint: state == .supported
+                            ? Theme.accent : Theme.textTertiary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("连接应用")
+                            .foregroundStyle(
+                                state.isGreyed
+                                    ? Theme.textSecondary
+                                    : Theme.textPrimary)
+                        if state != .supported {
+                            Text(state == .probing
+                                 ? "正在检测服务端支持情况…"
+                                 : "尚未证实服务端支持，点按探测")
+                                .font(.caption)
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                    }
+                    Spacer()
+                    if state == .probing {
+                        ProgressView().controlSize(.small)
+                    }
+                }
                 .frame(minHeight: Theme.minTouchTarget)
+                .opacity(state.isGreyed ? 0.75 : 1.0)
+            }
         }
     }
 

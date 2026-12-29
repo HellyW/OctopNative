@@ -46,7 +46,6 @@ private struct ChatContentView: View {
     @State private var showingCall = false
     @State private var showingThreads = false
     @State private var showingDetail = false
-    @State private var dictationPulse = false
     /// Smart scroll: follow new content only near the bottom.
     @State private var isNearBottom = true
     @State private var hasNewBelow = false
@@ -93,6 +92,16 @@ private struct ChatContentView: View {
                 connectionBanner
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if viewModel.cancelUnconfirmed {
+                cancelUnconfirmedBanner
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if viewModel.forceUnlocked {
+                forceUnlockedBanner
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if viewModel.isStalled && viewModel.isBusy {
+                stalledBanner
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if !viewModel.pendingAttachments.isEmpty {
                 pendingAttachmentStrip
                     .transition(
@@ -109,6 +118,7 @@ private struct ChatContentView: View {
             Theme.standard(reduceMotion: reduceMotion),
             value: viewModel.pendingAttachments.isEmpty
         )
+        .background(Theme.bg)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -139,7 +149,7 @@ private struct ChatContentView: View {
         }
         .onChange(of: dictation.transcript) { _, transcript in
             guard dictation.isRecording || !transcript.isEmpty else { return }
-            draft = draftBase + transcript
+            draft = DictationLogic.joinDraft(base: draftBase, spoken: transcript)
         }
         .errorAlert($viewModel.errorMessage)
         .onChange(of: dictation.errorMessage) { _, message in
@@ -340,11 +350,8 @@ private struct ChatContentView: View {
                 height: Theme.minTouchTarget
             )
             .background(.ultraThinMaterial, in: Circle())
-            .overlay {
-                Circle().strokeBorder(
-                    Color.primary.opacity(0.06), lineWidth: 1
-                )
-            }
+            .hairlineRing()
+            .shadow(color: Theme.shadowSoft, radius: 12, x: 0, y: 3)
             .contentShape(Circle())
     }
 
@@ -384,6 +391,7 @@ private struct ChatContentView: View {
                         MessageRow(
                             message: message,
                             agentId: agent.agentId,
+                            agentName: agent.name,
                             isSpeaking: ttsPlayer.isSpeaking
                                 && ttsPlayer.speakingMessageId == message.id,
                             onResend: { viewModel.resend(messageId: message.id) },
@@ -437,9 +445,9 @@ private struct ChatContentView: View {
                         .background(.ultraThinMaterial, in: Capsule())
                         .overlay {
                             Capsule().strokeBorder(
-                                Color.primary.opacity(0.08), lineWidth: 1
-                            )
+                                Theme.borderStrong, lineWidth: 1)
                         }
+                        .shadow(color: Theme.shadowSoft, radius: 16, x: 0, y: 4)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.pressable)
@@ -505,12 +513,86 @@ private struct ChatContentView: View {
                 .controlSize(.small)
             Text("连接已断开，正在重连…正在执行的任务不会取消")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
             Spacer()
         }
         .padding(.horizontal, Theme.spacingM)
         .padding(.vertical, Theme.spacingS)
         .background(Theme.warningBackground)
+    }
+
+    /// Stop pressed, server never confirmed (15 s ladder done):
+    /// retry stop, or force-unlock locally with the queue held.
+    private var cancelUnconfirmedBanner: some View {
+        bannerShell(
+            icon: "exclamationmark.triangle.fill",
+            text: "服务端未确认停止，任务可能仍在执行。可重试停止，或强制解锁（排队消息不会自动发送）。"
+        ) {
+            Button("重试停止") { viewModel.stopTurn() }
+                .font(.footnote.weight(.semibold))
+            Button("强制解锁") { viewModel.forceUnlock() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.destructive)
+        }
+    }
+
+    private var forceUnlockedBanner: some View {
+        bannerShell(
+            icon: "lock.open",
+            text: viewModel.queuedCount > 0
+                ? "已本地解锁，服务端可能仍在执行。\(viewModel.queuedCount) 条排队消息已暂停，确认后再发送。"
+                : "已本地解锁，服务端可能仍在执行；新消息会先排队，确认后再发送。"
+        ) {
+            if viewModel.queuedCount > 0 {
+                Button("确认发送排队") {
+                    viewModel.confirmSendQueuedAfterForceUnlock()
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            Button("刷新状态") { viewModel.refreshTurnStatus() }
+                .font(.footnote.weight(.semibold))
+        }
+    }
+
+    /// Watchdog: busy but silent for TurnWatchdog.threshold.
+    /// Offer stop / refresh; never auto-end or auto-resend.
+    private var stalledBanner: some View {
+        bannerShell(
+            icon: "hourglass",
+            text: "长时间无响应，可能已卡住。"
+        ) {
+            Button("刷新状态") { viewModel.refreshTurnStatus() }
+                .font(.footnote.weight(.semibold))
+            Button("停止") { viewModel.stopTurn() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.destructive)
+            Button("强制解锁") { viewModel.forceUnlock() }
+                .font(.footnote.weight(.semibold))
+        }
+    }
+
+    private func bannerShell<Actions: View>(
+        icon: String,
+        text: String,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        HStack(alignment: .top, spacing: Theme.spacingS) {
+            Image(systemName: icon)
+                .foregroundStyle(Theme.warning)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Theme.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: Theme.spacingXS) {
+                actions()
+            }
+        }
+        .padding(.horizontal, Theme.spacingM)
+        .padding(.vertical, Theme.spacingS)
+        .background(Theme.warningBackground)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Theme.borderSubtle).frame(height: 1)
+        }
     }
 
     /// New messages fade in with a slight rise; Reduce Motion keeps
@@ -544,7 +626,7 @@ private struct ChatContentView: View {
                 value: viewModel.pendingAttachments.map(\.id)
             )
         }
-        .background(.bar)
+        .background(Theme.bg)
     }
 
     private func pendingChip(_ pending: PendingAttachment) -> some View {
@@ -572,7 +654,7 @@ private struct ChatContentView: View {
                 case .uploading:
                     HStack(spacing: Theme.spacingXS) {
                         ProgressView().controlSize(.mini)
-                        Text("上传中").font(.caption2).foregroundStyle(.secondary)
+                        Text("上传中").font(.caption2).foregroundStyle(Theme.textSecondary)
                     }
                 case .ready:
                     Text("已上传").font(.caption2).foregroundStyle(Theme.success)
@@ -591,17 +673,14 @@ private struct ChatContentView: View {
                 removePending(pending)
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .minTouchTarget()
             }
             .buttonStyle(.pressable)
             .accessibilityLabel("移除附件 \(pending.filename)")
         }
         .padding(.leading, Theme.spacingS)
-        .background(
-            Theme.cardBackground,
-            in: RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
-        )
+        .themeCard(radius: Theme.radiusInput)
         // Swipe up or long-press also removes; the x button above
         // remains the discoverable, VoiceOver-friendly path. The drag
         // is vertical-only and needs real travel, so horizontal strip
@@ -631,6 +710,11 @@ private struct ChatContentView: View {
         }
     }
 
+    /// Composer: one floating capsule holds attach, field, mic,
+    /// stop and send (fork system composer, radius 26, hairline +
+    /// ambient shadow) instead of a flat strip with a filled pill
+    /// inside it. Stop and send coexist while busy — a draft must
+    /// never hide the only way to stop a running turn.
     private var composer: some View {
         VStack(spacing: Theme.spacingS) {
             HStack(spacing: Theme.spacingS) {
@@ -638,27 +722,28 @@ private struct ChatContentView: View {
                     showingOptions = true
                 } label: {
                     Label(optionsChipText, systemImage: "slider.horizontal.3")
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                         .padding(.horizontal, Theme.spacingM)
-                        .padding(.vertical, Theme.spacingS)
-                        .background(
-                            Theme.cardBackground,
-                            in: Capsule()
-                        )
-                        // Small chip, full-size touch target.
+                        .padding(.vertical, 6)
+                        .background(Theme.overlaySubtle, in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(
+                                Theme.borderSubtle, lineWidth: 1)
+                        }
                         .frame(minHeight: Theme.minTouchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("模型与模式")
                 Spacer()
-                if dictation.isRecording {
+                if dictation.isBusy || dictation.statusText != nil {
                     dictationIndicator
                         .transition(.opacity)
                 }
             }
-            HStack(alignment: .bottom, spacing: Theme.spacingS) {
+            HStack(alignment: .bottom, spacing: 2) {
                 Menu {
                     Button {
                         showingPhotoPicker = true
@@ -671,140 +756,199 @@ private struct ChatContentView: View {
                         Label("文件", systemImage: "folder")
                     }
                 } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.secondary)
-                        .minTouchTarget()
+                    Image(systemName: "plus")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 36, height: Theme.minTouchTarget)
+                        .contentShape(Rectangle())
                 }
                 .disabled(!viewModel.canCompose)
                 .accessibilityLabel("添加附件")
 
                 TextField("发消息", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
-                    .padding(.horizontal, Theme.spacingM)
-                    .padding(.vertical, Theme.spacingS)
+                    .font(.body)
+                    .padding(.vertical, 10)
                     .frame(minHeight: Theme.minTouchTarget)
-                    .background(
-                        Theme.cardBackground,
-                        in: RoundedRectangle(
-                            cornerRadius: Theme.radiusBubble, style: .continuous
-                        )
-                    )
                     .disabled(!viewModel.canCompose)
+
+                if dictation.isRecording {
+                    Button {
+                        Haptics.light()
+                        dictation.cancel()
+                        draft = draftBase
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(width: 36, height: Theme.minTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("取消听写，恢复原草稿")
+                }
 
                 Button {
                     Haptics.light()
                     if dictation.isRecording {
                         dictation.stop()
                     } else {
-                        draftBase = draft.isEmpty || draft.hasSuffix(" ")
-                            ? draft : draft + " "
-                        dictation.toggle()
+                        draftBase = draft
+                        dictation.toggle(
+                            api: session.api,
+                            hotwords: [agent.name, "Octop"])
                     }
                 } label: {
                     Image(systemName: dictation.isRecording
-                          ? "stop.circle.fill" : "mic.circle.fill")
-                        .font(.system(size: 30))
+                          ? "stop.fill" : "mic")
+                        .font(.body.weight(.medium))
                         .foregroundStyle(
-                            dictation.isRecording ? Theme.destructive : Color.secondary
-                        )
-                        .minTouchTarget()
+                            dictation.isRecording
+                                ? Theme.destructive : Theme.textSecondary)
+                        .frame(width: 36, height: Theme.minTouchTarget)
+                        .contentShape(Rectangle())
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.pressable)
-                .disabled(!viewModel.canCompose)
-                .accessibilityLabel(dictation.isRecording ? "结束听写" : "语音输入")
+                .disabled(!viewModel.canCompose || dictation.isTranscribing)
+                .accessibilityLabel(
+                    dictation.isRecording ? "结束听写" : "语音输入")
 
+                if viewModel.isBusy || viewModel.forceUnlocked {
+                    stopButton
+                        .transition(
+                            .scale(scale: 0.8).combined(with: .opacity))
+                }
                 sendButton
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                Theme.surface,
+                in: RoundedRectangle(
+                    cornerRadius: Theme.radiusComposer, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: Theme.radiusComposer, style: .continuous)
+                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+            }
+            .shadow(color: Theme.shadow, radius: 24, x: 0, y: 6)
         }
         .padding(.horizontal, Theme.spacingM)
-        .padding(.vertical, Theme.spacingS)
-        .background(.bar)
+        .padding(.top, Theme.spacingXS)
+        .padding(.bottom, Theme.spacingS)
+        .background(Theme.bg)
         .animation(
             Theme.quick(reduceMotion: reduceMotion),
             value: dictation.isRecording
         )
-    }
-
-    /// Send slot with three states — disabled (empty draft), ready,
-    /// and stop while a turn runs. Icon swaps use symbol replace;
-    /// the ready/disabled tint cross-fades. Reduce Motion drops both
-    /// to instant changes via `Theme.quick` returning nil.
-    private var sendButton: some View {
-        Group {
-            if viewModel.isBusy && !canSendDraft {
-                Button {
-                    Haptics.light()
-                    viewModel.stopTurn()
-                } label: {
-                    if viewModel.isCancelling {
-                        ProgressView()
-                            .controlSize(.regular)
-                            .minTouchTarget()
-                    } else {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 32))
-                            .foregroundStyle(Theme.destructive)
-                            .minTouchTarget()
-                    }
-                }
-                .disabled(viewModel.isCancelling)
-                .accessibilityLabel(viewModel.isCancelling ? "正在停止" : "停止回复")
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
-            } else {
-                Button {
-                    Haptics.light()
-                    let text = draft
-                    draft = ""
-                    draftBase = ""
-                    viewModel.send(text: text)
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(canSendDraft ? Theme.accent : Color.secondary)
-                        .minTouchTarget()
-                }
-                .disabled(!canSendDraft)
-                .accessibilityLabel(viewModel.isBusy ? "排队发送" : "发送")
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
-            }
-        }
-        .buttonStyle(.pressable)
         .animation(
             Theme.quick(reduceMotion: reduceMotion),
             value: viewModel.isBusy
         )
+    }
+
+    /// Always reachable while a turn runs, draft or not. Ink disc
+    /// with a square glyph (Claude convention); spinner while the
+    /// cancel ladder is confirming.
+    private var stopButton: some View {
+        Button {
+            Haptics.light()
+            viewModel.stopTurn()
+        } label: {
+            Group {
+                if viewModel.isCancelling {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Theme.textInverse)
+                } else {
+                    Image(systemName: "stop.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.textInverse)
+                }
+            }
+            .frame(width: 32, height: 32)
+            .background(Theme.accent, in: Circle())
+            .frame(width: 40, height: Theme.minTouchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .disabled(viewModel.isCancelling)
+        .accessibilityLabel(viewModel.isCancelling ? "正在停止" : "停止回复")
+    }
+
+    private var sendButton: some View {
+        Button {
+            Haptics.light()
+            if dictation.isRecording {
+                dictation.stop()
+            }
+            let text = draft
+            draft = ""
+            draftBase = ""
+            viewModel.send(text: text)
+        } label: {
+            Image(systemName: "arrow.up")
+                .font(.body.weight(.bold))
+                .foregroundStyle(
+                    canSendDraft ? Theme.textInverse : Theme.textTertiary)
+                .frame(width: 32, height: 32)
+                .background(
+                    canSendDraft ? Theme.accent : Theme.overlayPressed,
+                    in: Circle())
+                .frame(width: 40, height: Theme.minTouchTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .disabled(!canSendDraft)
+        .accessibilityLabel(viewModel.isBusy ? "排队发送" : "发送")
         .animation(
             Theme.quick(reduceMotion: reduceMotion),
             value: canSendDraft
         )
     }
 
-    /// Pulsing "listening" indicator. The pulse is a repeating
-    /// opacity/scale on the dot only; under Reduce Motion it renders
-    /// as a static dot + label.
+    /// Listening feedback: level bars + elapsed + status, so a
+    /// silent or cloud session never looks like a hang.
     private var dictationIndicator: some View {
         HStack(spacing: Theme.spacingS) {
-            Circle()
-                .fill(Theme.destructive)
-                .frame(width: 8, height: 8)
-                .opacity(dictationPulse ? 0.35 : 1)
-                .scaleEffect(dictationPulse && !reduceMotion ? 1.35 : 1)
+            if dictation.isRecording {
+                HStack(alignment: .center, spacing: 2) {
+                    ForEach(0..<5, id: \.self) { index in
+                        Capsule()
+                            .fill(Theme.destructive)
+                            .frame(
+                                width: 3,
+                                height: barHeight(index: index))
+                    }
+                }
                 .animation(
-                    reduceMotion
-                        ? nil
-                        : .easeInOut(duration: 0.7).repeatForever(autoreverses: true),
-                    value: dictationPulse
+                    reduceMotion ? nil : .easeOut(duration: 0.12),
+                    value: dictation.level
                 )
-            Text("正在听写，点麦克风结束")
+                Text(elapsedText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            Text(dictation.statusText ?? "正在听写")
                 .font(.caption)
-                .foregroundStyle(Theme.destructive)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
         }
-        .onAppear { dictationPulse = true }
-        .onDisappear { dictationPulse = false }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("正在听写，点麦克风结束")
+        .accessibilityLabel(dictation.statusText ?? "正在听写")
+    }
+
+    private func barHeight(index: Int) -> CGFloat {
+        let thresholds: [Double] = [0.05, 0.2, 0.4, 0.6, 0.8]
+        let active = dictation.level > thresholds[index]
+        return active ? CGFloat(6 + index * 3) : 4
+    }
+
+    private var elapsedText: String {
+        let total = Int(dictation.elapsed)
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     private var optionsChipText: String {
@@ -837,6 +981,19 @@ private struct ChatOptionsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if viewModel.modelPickerUnsupported {
+                    Section("模型") {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("自动")
+                                .foregroundStyle(Theme.textSecondary)
+                            Text("当前服务端版本不支持模型选择，请升级服务端后重试")
+                                .font(.caption)
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                        .frame(minHeight: Theme.minTouchTarget)
+                        .opacity(0.75)
+                    }
+                }
                 if viewModel.modelPickerAvailable,
                    let catalog = viewModel.modelCatalog {
                     Section("模型") {
@@ -913,13 +1070,14 @@ private struct ChatOptionsView: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
             Spacer()
             if selected {
                 Image(systemName: "checkmark")
-                    .foregroundStyle(Theme.accent)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Theme.controlTint)
             }
         }
         .frame(minHeight: Theme.minTouchTarget)
@@ -934,6 +1092,7 @@ private struct MessageRow: View {
 
     var message: DisplayMessage
     var agentId: String
+    var agentName: String = ""
     var isSpeaking: Bool
     var onResend: () -> Void
     var onCancelQueued: () -> Void
@@ -991,7 +1150,7 @@ private struct MessageRow: View {
             if message.text.isEmpty {
                 Text(message.isUser ? "附件消息" : "工具调用")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .padding(Theme.spacingL)
             } else {
                 ScrollView {
@@ -1021,33 +1180,42 @@ private struct MessageRow: View {
             }
             VStack(alignment: .trailing, spacing: Theme.spacingS) {
                 if !message.text.isEmpty {
+                    // Fork bubble: soft accent wash (ink palette =
+                    // neutral overlay), ink text, 18 pt corners
+                    // with a 4 pt tail, 14x9 insets, reading leading.
                     Text(message.text)
+                        .font(.body)
+                        .lineSpacing(Theme.readingLineSpacing)
                         .textSelection(.enabled)
-                        .padding(.horizontal, Theme.spacingM)
-                        .padding(.vertical, Theme.spacingS)
+                        .padding(.horizontal, Theme.bubblePaddingH)
+                        .padding(.vertical, Theme.bubblePaddingV)
                         .background(
-                            Theme.accent,
-                            in: RoundedRectangle(
-                                cornerRadius: Theme.radiusBubble, style: .continuous
+                            Theme.accentSoft,
+                            in: UnevenRoundedRectangle(
+                                topLeadingRadius: Theme.radiusBubble,
+                                bottomLeadingRadius: Theme.radiusBubble,
+                                bottomTrailingRadius: Theme.radiusBubbleTail,
+                                topTrailingRadius: Theme.radiusBubble,
+                                style: .continuous
                             )
                         )
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.textPrimary)
                         .opacity(message.isQueued ? 0.55 : 1.0)
                 }
                 ForEach(message.attachments) { attachment in
                     AttachmentView(
-                        agentId: agentId, attachment: attachment, onDarkBubble: true
+                        agentId: agentId, attachment: attachment
                     )
                 }
                 if message.sendState == .sending {
                     Text("发送中…")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 if message.isQueued {
                     Text("排队中，上一条回复完自动发送 · 长按取消")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 if message.sendFailed {
                     Text("发送失败，长按或点红圈重发")
@@ -1060,17 +1228,22 @@ private struct MessageRow: View {
 
     private var assistantBody: some View {
         VStack(alignment: .leading, spacing: Theme.spacingS) {
+            if !agentName.isEmpty {
+                Text(agentName)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Theme.textTertiary)
+            }
             if !message.reasoning.isEmpty {
                 DisclosureGroup(isExpanded: $reasoningExpanded) {
                     Text(message.reasoning)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
                     Label("思考过程", systemImage: "brain")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .frame(minHeight: Theme.minTouchTarget)
                         .contentShape(Rectangle())
                 }
@@ -1094,7 +1267,7 @@ private struct MessageRow: View {
                         .controlSize(.small)
                     Text("正在回复…")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
             if let errorText = message.errorText {
@@ -1109,7 +1282,7 @@ private struct MessageRow: View {
                     Label(isSpeaking ? "停止朗读" : "朗读",
                           systemImage: isSpeaking ? "stop.circle" : "speaker.wave.2")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .frame(minHeight: Theme.minTouchTarget)
                         .contentShape(Rectangle())
                 }
@@ -1135,7 +1308,7 @@ private struct ToolCallRow: View {
                         && !ToolArgsFormatter.isCompleteJSON(tool.argsText) {
                         Text("参数生成中…")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                     Text(ToolArgsFormatter.displayText(tool.argsText))
                         .font(.system(.caption, design: .monospaced))
@@ -1147,7 +1320,7 @@ private struct ToolCallRow: View {
                     Text(String(resultText.prefix(4000)))
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(
-                            tool.isError ? Theme.destructive : Color.secondary
+                            tool.isError ? Theme.destructive : Theme.textSecondary
                         )
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1158,18 +1331,18 @@ private struct ToolCallRow: View {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: tool.isFinished ? "checkmark.circle" : "wrench.and.screwdriver")
                     .foregroundStyle(
-                        tool.isError ? Theme.destructive : Color.secondary
+                        tool.isError ? Theme.destructive : Theme.textSecondary
                     )
                 Text(tool.name)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                 Text(tool.isFinished
                      ? (tool.isError ? "失败" : "完成")
                      : "执行中")
                     .font(.caption2)
                     .foregroundStyle(
-                        tool.isError ? Theme.destructive : Color.secondary
+                        tool.isError ? Theme.destructive : Theme.textSecondary
                     )
                 if !tool.isFinished {
                     ProgressView()
@@ -1180,7 +1353,7 @@ private struct ToolCallRow: View {
             .contentShape(Rectangle())
         }
         .padding(.horizontal, Theme.spacingM)
-        .themeCard()
+        .themeCard(radius: Theme.radiusCard)
         .animation(
             Theme.standard(reduceMotion: reduceMotion),
             value: isExpanded

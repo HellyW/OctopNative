@@ -31,12 +31,20 @@ struct AvatarView: View {
     }
 
     private var initialTile: some View {
+        // Fork AgentAvatar fallback: soft overlay tile, ink initial
+        // at 42% of the tile — no saturated colour block.
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Theme.accent.opacity(0.85))
+            .fill(Theme.overlaySubtle)
             .overlay {
                 Text(String(name.prefix(1)))
-                    .font(size >= 72 ? .largeTitle.bold() : .title3.bold())
-                    .foregroundStyle(.white)
+                    .font(.system(
+                        size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
             }
     }
 }
@@ -48,10 +56,11 @@ struct UnreadBadge: View {
     var body: some View {
         if count > 0 {
             Text(count > 99 ? "99+" : String(count))
-                .font(.caption2.bold())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.textInverse)
+                .padding(.horizontal, count > 9 ? 6 : 5)
+                .frame(minWidth: 18, minHeight: 18)
                 .background(Theme.badge, in: Capsule())
                 .accessibilityLabel("\(count) 条未读")
         }

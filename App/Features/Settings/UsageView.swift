@@ -49,17 +49,19 @@ struct UsageView: View {
 
             if isUnsupported {
                 Section {
-                    EmptyStateView(
-                        title: "暂不支持",
-                        systemImage: "chart.bar",
-                        message: "当前服务器没有用量统计（旧版服务端）。"
-                    )
+                    UnsupportedCapabilityView(
+                        capability: .usage, state: .unsupported
+                    ) {
+                        session.capabilities.reset(.usage)
+                        Task { await load() }
+                    }
+                    .listRowBackground(Color.clear)
                 }
             } else if isLoading && summary == nil {
                 Section {
                     HStack(spacing: Theme.spacingS) {
                         ProgressView().controlSize(.small)
-                        Text("加载用量…").foregroundStyle(.secondary)
+                        Text("加载用量…").foregroundStyle(Theme.textSecondary)
                     }
                 }
             } else if let summary {
@@ -90,11 +92,11 @@ struct UsageView: View {
                                                 ? 2 : 1)
                                     Text("\(bucket.turns) 轮")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Theme.textSecondary)
                                 }
                                 Spacer()
                                 Text(Self.number(bucket.totalTokens))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.textSecondary)
                                     .monospacedDigit()
                             }
                             .frame(minHeight: Theme.minTouchTarget)
@@ -148,10 +150,12 @@ struct UsageView: View {
                 ]
             )
             isUnsupported = false
+            session.capabilities.mark(.usage, .supported)
             errorMessage = nil
         } catch let error as APIError {
             if error.isMissingEndpoint {
                 isUnsupported = true
+                session.capabilities.mark(.usage, .unsupported)
                 summary = nil
             } else {
                 errorMessage = error.displayMessage

@@ -16,13 +16,14 @@ struct CronListView: View {
     @State private var errorMessage: String?
     @State private var noticeMessage: String?
     @State private var showingCreate = false
+    @State private var isUnsupported = false
 
     var body: some View {
         List {
             Section("专家") {
                 if agents.isEmpty {
                     Text(isLoading ? "加载专家…" : "暂无专家")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 } else {
                     Picker("专家", selection: agentBinding) {
                         ForEach(agents) { agent in
@@ -33,14 +34,22 @@ struct CronListView: View {
             }
 
             Section("定时任务") {
-                if isLoading && jobs.isEmpty {
+                if isUnsupported {
+                    UnsupportedCapabilityView(
+                        capability: .cron, state: .unsupported
+                    ) {
+                        session.capabilities.reset(.cron)
+                        Task { await loadJobs() }
+                    }
+                    .listRowBackground(Color.clear)
+                } else if isLoading && jobs.isEmpty {
                     HStack(spacing: Theme.spacingS) {
                         ProgressView().controlSize(.small)
-                        Text("加载任务…").foregroundStyle(.secondary)
+                        Text("加载任务…").foregroundStyle(Theme.textSecondary)
                     }
                 } else if jobs.isEmpty {
                     Text("这个专家还没有定时任务。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 } else {
                     ForEach(jobs) { job in
                         jobRow(job)
@@ -130,12 +139,12 @@ struct CronListView: View {
                     .lineLimit(1)
                 Text(job.triggerText + " · " + taskTypeText(job.taskType))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                 if let lastRunAt = job.lastRunAt {
                     Text("上次运行 \(ChatTimeFormatter.string(from: lastRunAt))"
                          + (job.lastStatus.map { " · \($0)" } ?? ""))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 if let lastError = job.lastError, !lastError.isEmpty {
                     Text(lastError)
@@ -155,7 +164,7 @@ struct CronListView: View {
             }
             .buttonStyle(.pressable)
             .accessibilityLabel("立即运行 \(job.displayName)")
-            Toggle("", isOn: enabledBinding(job))
+            Toggle("", isOn: enabledBinding(job).tint(Theme.switchOn))
                 .labelsHidden()
         }
         .padding(.vertical, Theme.spacingXS)
@@ -211,9 +220,16 @@ struct CronListView: View {
         defer { isLoading = false }
         do {
             jobs = try await api.send(method: "GET", path: cronPath)
+            isUnsupported = false
+            session.capabilities.mark(.cron, .supported)
         } catch let error as APIError {
             jobs = []
-            errorMessage = error.displayMessage
+            if error.isMissingEndpoint {
+                isUnsupported = true
+                session.capabilities.mark(.cron, .unsupported)
+            } else {
+                errorMessage = error.displayMessage
+            }
         } catch {
             jobs = []
             errorMessage = error.localizedDescription

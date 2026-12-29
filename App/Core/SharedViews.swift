@@ -12,7 +12,7 @@ struct LoadingStateView: View {
             ProgressView()
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()
@@ -25,11 +25,13 @@ struct EmptyStateView: View {
     var message: String
 
     var body: some View {
-        ContentUnavailableView(
-            title,
-            systemImage: systemImage,
-            description: Text(message)
-        )
+        ContentUnavailableView {
+            Label(title, systemImage: systemImage)
+                .foregroundStyle(Theme.textSecondary)
+        } description: {
+            Text(message)
+                .foregroundStyle(Theme.textTertiary)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -46,17 +48,24 @@ struct ErrorBannerView: View {
                 .foregroundStyle(Theme.warning)
             Text(message)
                 .font(.footnote)
+                .foregroundStyle(Theme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let onRetry {
                 Button("重试", action: onRetry)
                     .font(.footnote.bold())
             }
         }
-        .padding(Theme.spacingS + 2)
+        .padding(Theme.spacingM)
         .background(
             Theme.warningBackground,
-            in: RoundedRectangle(cornerRadius: Theme.radiusS + 2, style: .continuous)
+            in: RoundedRectangle(
+                cornerRadius: Theme.radiusCard, style: .continuous)
         )
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: Theme.radiusCard, style: .continuous)
+                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+        }
     }
 }
 

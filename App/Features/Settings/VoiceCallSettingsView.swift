@@ -144,8 +144,8 @@ struct VoiceCallSettingsView: View {
 
     private var preferenceSection: some View {
         Section("通话偏好") {
-            Toggle("接通先打招呼", isOn: binding(\.greeting))
-            Toggle("默认扬声器", isOn: binding(\.speaker))
+            Toggle("接通先打招呼", isOn: binding(\.greeting).tint(Theme.switchOn))
+            Toggle("默认扬声器", isOn: binding(\.speaker).tint(Theme.switchOn))
             Toggle(
                 "省钱模式（文字回复，本机朗读）",
                 isOn: Binding(
@@ -207,7 +207,7 @@ struct VoiceCallSettingsView: View {
                                 .foregroundStyle(.primary)
                             Text(voice.detail)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.textSecondary)
                         }
                         Spacer()
                         if voice.id == prefs.voice {

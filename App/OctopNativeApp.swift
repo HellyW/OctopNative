@@ -8,6 +8,7 @@ struct OctopNativeApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(session)
+                .tint(Theme.accent)
         }
     }
 }
@@ -29,7 +30,7 @@ struct RootView: View {
                     ProgressView()
                     Text("正在恢复会话…")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)

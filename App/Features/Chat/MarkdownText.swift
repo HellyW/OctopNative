@@ -12,7 +12,7 @@ struct MarkdownText: View {
     var text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.spacingS) {
+        VStack(alignment: .leading, spacing: Theme.spacingM) {
             ForEach(Array(Self.blocks(of: text).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -41,6 +41,9 @@ struct MarkdownText: View {
                 .padding(.top, level <= 2 ? Theme.spacingS : 0)
         case .paragraph(let text):
             Text(Self.attributed(text))
+                .font(.body)
+                .lineSpacing(Theme.readingLineSpacing)
+                .foregroundStyle(Theme.textPrimary)
                 .textSelection(.enabled)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,9 +52,11 @@ struct MarkdownText: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: Theme.spacingS) {
                         Text(ordered ? "\(index + 1)." : "•")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                             .frame(minWidth: 18, alignment: .trailing)
                         Text(Self.attributed(item))
+                            .font(.body)
+                            .lineSpacing(Theme.readingLineSpacing)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -60,10 +65,12 @@ struct MarkdownText: View {
         case .quote(let text):
             HStack(spacing: Theme.spacingS) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(Theme.accent.opacity(0.5))
+                    .fill(Theme.borderStrong)
                     .frame(width: 3)
                 Text(Self.attributed(text))
-                    .foregroundStyle(.secondary)
+                    .font(.body)
+                    .lineSpacing(Theme.readingLineSpacing)
+                    .foregroundStyle(Theme.textSecondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -79,16 +86,13 @@ struct MarkdownText: View {
                 }
                 .padding(.vertical, Theme.spacingXS)
             }
-            .background(
-                Theme.cardBackground,
-                in: RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-            )
+            .themeCard(radius: Theme.radiusCard)
         case .code(let language, let code):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Theme.spacingS) {
                     Text(language ?? "代码")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                     Spacer()
                     Button {
                         Haptics.selection()
@@ -100,22 +104,20 @@ struct MarkdownText: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
                     .accessibilityLabel("复制代码")
                 }
                 .padding(.horizontal, Theme.spacingM)
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(code)
                         .font(.system(.footnote, design: .monospaced))
+                        .lineSpacing(2)
                         .textSelection(.enabled)
                         .padding(.horizontal, Theme.spacingM)
                         .padding(.bottom, Theme.spacingM)
                 }
             }
-            .background(
-                Theme.cardBackground,
-                in: RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
-            )
+            .themeCard(radius: Theme.radiusCard)
         case .rule:
             Divider()
                 .padding(.vertical, Theme.spacingXS)

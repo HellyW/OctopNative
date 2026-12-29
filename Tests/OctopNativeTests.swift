@@ -827,3 +827,178 @@ final class MarkdownBlockTests: XCTestCase {
         XCTAssertEqual(blocks, [.paragraph("| 列A | 列B |")])
     }
 }
+
+// MARK: - Cancel escalation / watchdog / queue gate (2026-12-30)
+
+final class CancelEscalationTests: XCTestCase {
+    func testLadderStepsInOrder() {
+        func step(_ elapsed: TimeInterval, resub: Bool = false,
+                  retried: Bool = false) -> CancelEscalation.Step? {
+            CancelEscalation.dueStep(
+                elapsed: elapsed, isBusy: true, isCancelling: true,
+                resubscribed: resub, retried: retried)
+        }
+        XCTAssertNil(step(0))
+        XCTAssertNil(step(2.9))
+        XCTAssertEqual(step(3), .resubscribe)
+        XCTAssertNil(step(5, resub: true))
+        XCTAssertEqual(step(8, resub: true), .retryCancel)
+        XCTAssertNil(step(12, resub: true, retried: true))
+        XCTAssertEqual(step(15, resub: true, retried: true), .giveUp)
+        XCTAssertEqual(step(60, resub: true, retried: true), .giveUp)
+    }
+
+    func testLadderStopsWhenConfirmedOrNotCancelling() {
+        XCTAssertNil(CancelEscalation.dueStep(
+            elapsed: 30, isBusy: false, isCancelling: true,
+            resubscribed: false, retried: false))
+        XCTAssertNil(CancelEscalation.dueStep(
+            elapsed: 30, isBusy: true, isCancelling: false,
+            resubscribed: false, retried: false))
+    }
+
+    func testWatchdogThreshold() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertFalse(TurnWatchdog.isStalled(
+            isBusy: true, hasPendingHitl: false, lastFrameAt: start,
+            now: start.addingTimeInterval(119)))
+        XCTAssertTrue(TurnWatchdog.isStalled(
+            isBusy: true, hasPendingHitl: false, lastFrameAt: start,
+            now: start.addingTimeInterval(120)))
+        XCTAssertFalse(TurnWatchdog.isStalled(
+            isBusy: false, hasPendingHitl: false, lastFrameAt: start,
+            now: start.addingTimeInterval(600)))
+        // Waiting on the user is not a stall.
+        XCTAssertFalse(TurnWatchdog.isStalled(
+            isBusy: true, hasPendingHitl: true, lastFrameAt: start,
+            now: start.addingTimeInterval(600)))
+    }
+
+    func testQueueHeldAfterForceUnlock() {
+        XCTAssertTrue(QueueGate.canDrain(
+            isBusy: false, hasPendingHitl: false,
+            isAnsweringHitl: false, heldAfterForceUnlock: false))
+        XCTAssertFalse(QueueGate.canDrain(
+            isBusy: false, hasPendingHitl: false,
+            isAnsweringHitl: false, heldAfterForceUnlock: true))
+        XCTAssertFalse(QueueGate.canDrain(
+            isBusy: true, hasPendingHitl: false,
+            isAnsweringHitl: false, heldAfterForceUnlock: false))
+        XCTAssertFalse(QueueGate.canDrain(
+            isBusy: false, hasPendingHitl: true,
+            isAnsweringHitl: false, heldAfterForceUnlock: false))
+    }
+}
+
+// MARK: - Dictation routing / segment splicing (2026-12-30)
+
+final class DictationLogicTests: XCTestCase {
+    func testRoute() {
+        XCTAssertEqual(DictationLogic.route(activeStt: nil), .onDevice)
+        XCTAssertEqual(DictationLogic.route(activeStt: ""), .onDevice)
+        XCTAssertEqual(DictationLogic.route(activeStt: "browser"), .onDevice)
+        XCTAssertEqual(DictationLogic.route(activeStt: "none"), .disabled)
+        XCTAssertEqual(DictationLogic.route(activeStt: "disabled"), .disabled)
+        XCTAssertEqual(DictationLogic.route(activeStt: "openai"), .cloud)
+        XCTAssertEqual(DictationLogic.route(activeStt: " FunASR "), .cloud)
+    }
+
+    func testMergeSegmentsDedupesOverlap() {
+        XCTAssertEqual(
+            DictationLogic.mergeSegments(confirmed: "", next: "你好"),
+            "你好")
+        XCTAssertEqual(
+            DictationLogic.mergeSegments(confirmed: "你好", next: ""),
+            "你好")
+        // New segment re-heard the tail of the confirmed text.
+        XCTAssertEqual(
+            DictationLogic.mergeSegments(
+                confirmed: "今天天气不错", next: "天气不错我们去散步"),
+            "今天天气不错我们去散步")
+        XCTAssertEqual(
+            DictationLogic.mergeSegments(
+                confirmed: "hello world", next: "world again"),
+            "hello world again")
+        // No overlap: CJK joins directly, ASCII words get a space.
+        XCTAssertEqual(
+            DictationLogic.mergeSegments(confirmed: "第一句。", next: "第二句"),
+            "第一句。第二句")
+        XCTAssertEqual(
+            DictationLogic.mergeSegments(confirmed: "hello", next: "again"),
+            "hello again")
+        // Full re-hearing returns the longer text once.
+        XCTAssertEqual(
+            DictationLogic.mergeSegments(
+                confirmed: "你好", next: "你好世界"),
+            "你好世界")
+    }
+
+    func testJoinDraft() {
+        XCTAssertEqual(DictationLogic.joinDraft(base: "", spoken: "你好"), "你好")
+        XCTAssertEqual(
+            DictationLogic.joinDraft(base: "前缀", spoken: "你好"), "前缀 你好")
+        XCTAssertEqual(
+            DictationLogic.joinDraft(base: "前缀 ", spoken: "你好"), "前缀 你好")
+    }
+}
+
+// MARK: - Device probe / capability states (2026-12-30)
+
+final class DeviceProbeTests: XCTestCase {
+    func testParseCall() {
+        let data = Data(
+            #"{"type":"device_tool_call","call_id":"c1","name":"clipboard.read","input":{}}"#
+                .utf8)
+        XCTAssertEqual(
+            DeviceProbeLogic.parseCall(from: data),
+            DeviceProbeLogic.Call(callId: "c1", name: "clipboard.read"))
+        XCTAssertNil(DeviceProbeLogic.parseCall(
+            from: Data(#"{"type":"dashboard_push","text":"hi"}"#.utf8)))
+        XCTAssertNil(DeviceProbeLogic.parseCall(
+            from: Data(#"{"type":"device_tool_call","name":"x"}"#.utf8)))
+        XCTAssertNil(DeviceProbeLogic.parseCall(from: Data("nope".utf8)))
+    }
+
+    func testPresenceStates() {
+        XCTAssertEqual(
+            DeviceProbeLogic.presence(registered: false, callReceived: false),
+            .notProbing)
+        XCTAssertEqual(
+            DeviceProbeLogic.presence(registered: true, callReceived: false),
+            .awaitingCall)
+        XCTAssertEqual(
+            DeviceProbeLogic.presence(registered: false, callReceived: true),
+            .confirmed)
+    }
+
+    func testRegisterPayload() {
+        let probing = DeviceProbeLogic.registerPayload(probing: true)
+        XCTAssertEqual(probing["type"] as? String, "device_tools.register")
+        let tools = probing["tools"] as? [[String: Any]]
+        XCTAssertEqual(tools?.count, 1)
+        XCTAssertEqual(tools?.first?["name"] as? String, "clipboard.read")
+        XCTAssertEqual(
+            tools?.first?["requires_confirmation"] as? Bool, true)
+        let off = DeviceProbeLogic.registerPayload(probing: false)
+        XCTAssertEqual((off["tools"] as? [[String: Any]])?.count, 0)
+        let refusal = DeviceProbeLogic.refusalPayload(callId: "c9")
+        XCTAssertEqual(refusal["type"] as? String, "device_tool_result")
+        XCTAssertEqual(refusal["call_id"] as? String, "c9")
+        XCTAssertNotNil(refusal["error"] as? String)
+    }
+
+    func testCapabilityGreyingCopy() {
+        XCTAssertTrue(CapabilityState.unsupported.isGreyed)
+        XCTAssertTrue(CapabilityState.unknown.isGreyed)
+        XCTAssertFalse(CapabilityState.supported.isGreyed)
+        XCTAssertTrue(
+            CapabilityState.unsupported
+                .greyedCaption(capability: .connectApps)
+                .contains("请升级服务端"))
+        // Unproven must not read as proven-unsupported.
+        XCTAssertFalse(
+            CapabilityState.unknown
+                .greyedCaption(capability: .connectApps)
+                .contains("不支持此功能"))
+    }
+}

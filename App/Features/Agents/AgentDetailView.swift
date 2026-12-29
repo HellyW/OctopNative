@@ -34,7 +34,7 @@ struct AgentDetailView: View {
                         if let description = agent.description, !description.isEmpty {
                             Text(description)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.textSecondary)
                         }
                     }
                 }
@@ -57,7 +57,7 @@ struct AgentDetailView: View {
                 if isLoading && status == nil {
                     HStack(spacing: Theme.spacingS) {
                         ProgressView().controlSize(.small)
-                        Text("加载状态…").foregroundStyle(.secondary)
+                        Text("加载状态…").foregroundStyle(Theme.textSecondary)
                     }
                 } else if let status {
                     LabeledContent("运行状态", value: status.stateText)
@@ -75,7 +75,7 @@ struct AgentDetailView: View {
                     LabeledContent("定时任务", value: "\(status.cronJobCount) 个")
                 } else {
                     Text("状态不可用")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
                 HStack(spacing: Theme.spacingM) {
                     actionButton("启动", systemImage: "play.fill", action: "start")
@@ -89,7 +89,7 @@ struct AgentDetailView: View {
                 if let toolSettings {
                     if toolSettings.toggles.isEmpty {
                         Text("服务器没有返回可开关的工具。")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     } else {
                         ForEach(toolSettings.toggles) { toggle in
                             Toggle(toggle.name, isOn: toggleBinding(toggle.name))
@@ -98,11 +98,11 @@ struct AgentDetailView: View {
                 } else if isLoading {
                     HStack(spacing: Theme.spacingS) {
                         ProgressView().controlSize(.small)
-                        Text("加载工具…").foregroundStyle(.secondary)
+                        Text("加载工具…").foregroundStyle(Theme.textSecondary)
                     }
                 } else {
                     Text("工具设置不可用（旧版服务器可能不支持）。")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
 
@@ -176,7 +176,7 @@ struct AgentDetailView: View {
                 value: busyAction
             )
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.secondaryAction)
         .disabled(busyAction != nil)
     }
 

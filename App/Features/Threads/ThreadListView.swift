@@ -99,7 +99,7 @@ struct ThreadListView: View {
                 if let lastActive = thread.lastActive {
                     Text(ChatTimeFormatter.string(from: lastActive))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
             Spacer()

@@ -49,8 +49,23 @@ struct ConversationsView: View {
                 } else {
                     List(filteredSummaries) { summary in
                         conversationRow(summary)
+                            .listRowInsets(EdgeInsets(
+                                top: Theme.spacingS,
+                                leading: Theme.screenMargin,
+                                bottom: Theme.spacingS,
+                                trailing: Theme.screenMargin))
+                            .listRowSeparatorTint(Theme.borderStrong)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in
+                                Theme.screenMargin + Theme.avatarRow
+                                    + Theme.spacingM
+                            }
+                            .listRowBackground(
+                                summary.pinned
+                                    ? Theme.overlaySubtle : Theme.bg)
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(Theme.bg)
                     // Reorder (pin / fresh activity) glides instead of
                     // teleporting; identity is the expert, so rows
                     // move rather than being rebuilt.
@@ -405,17 +420,19 @@ struct ConversationRow: View {
                 imageURL: summary.agent.iconURL.flatMap {
                     session.api?.absoluteURL(serverRelativePath: $0)
                 },
-                size: 48
+                size: Theme.avatarRow
             )
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 HStack(spacing: Theme.spacingS) {
                     Text(summary.agent.name)
-                        .font(.body)
+                        .font(.body.weight(
+                            summary.unreadCount > 0 ? .semibold : .regular))
+                        .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     if summary.pinned {
                         Image(systemName: "pin.fill")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                             .transition(.scale.combined(with: .opacity))
                             .accessibilityLabel("已置顶")
                     }
@@ -425,7 +442,7 @@ struct ConversationRow: View {
                                 .controlSize(.mini)
                             Text("回复中")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.textSecondary)
                         }
                         .transition(.opacity)
                         .accessibilityLabel("正在回复")
@@ -433,14 +450,14 @@ struct ConversationRow: View {
                     Spacer()
                     if let lastActive = summary.lastActive {
                         Text(ChatTimeFormatter.string(from: lastActive))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2)
+                            .foregroundStyle(Theme.textTertiary)
                     }
                 }
                 HStack(spacing: Theme.spacingS) {
                     Text(summary.preview.isEmpty ? "暂无消息" : summary.preview)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         // Accessibility sizes get a second line instead
                         // of a harder truncation.
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -460,7 +477,6 @@ struct ConversationRow: View {
                 }
             }
         }
-        .padding(.vertical, Theme.spacingXS)
         .frame(minHeight: Theme.minTouchTarget)
         .contentShape(Rectangle())
         .animation(
@@ -503,7 +519,7 @@ private struct ConversationPreviewView: View {
                     if let lastActive = summary.lastActive {
                         Text(ChatTimeFormatter.string(from: lastActive))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
                 Spacer()
@@ -511,13 +527,13 @@ private struct ConversationPreviewView: View {
             }
             Text(summary.preview.isEmpty ? "暂无消息" : summary.preview)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
                 .lineLimit(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if summary.pinned {
                 Label("已置顶", systemImage: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
         .padding(Theme.spacingL)

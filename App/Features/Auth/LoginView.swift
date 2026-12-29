@@ -23,6 +23,24 @@ struct LoginView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    VStack(spacing: Theme.spacingM) {
+                        Image("LaunchMascot")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 88, height: 88)
+                        Image("LaunchWordmark")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(height: 28)
+                        Text("连接你的 Octop 服务器")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Theme.spacingL)
+                    .listRowBackground(Color.clear)
+                }
                 Section("服务器") {
                     TextField("服务器地址，如 example.com:8080", text: $serverText)
                         .keyboardType(.URL)
@@ -68,7 +86,7 @@ struct LoginView: View {
                     if let captcha, captcha.isConfigured {
                         Text("该服务器启用了验证码（\(captcha.provider)）。若登录被要求验证码，请在网页端完成验证后将 captcha token 填到下方。")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                         TextField("captcha token（可选）", text: $captchaToken)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -145,9 +163,10 @@ struct LoginView: View {
                             Group {
                                 if isBusy {
                                     ProgressView()
+                                        .tint(Theme.textInverse)
                                         .transition(.opacity)
                                 } else {
-                                    Text("登录").bold()
+                                    Text("登录")
                                         .transition(.opacity)
                                 }
                             }
@@ -160,8 +179,10 @@ struct LoginView: View {
                             value: isBusy
                         )
                     }
-                    .buttonStyle(.pressable)
+                    .buttonStyle(.primaryAction)
                     .disabled(isBusy || !canLogin)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
             }
             .animation(
@@ -176,7 +197,8 @@ struct LoginView: View {
                 Theme.standard(reduceMotion: reduceMotion),
                 value: captcha?.isConfigured
             )
-            .navigationTitle("Octop")
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 if serverText.isEmpty {
                     serverText = session.savedBaseURLString

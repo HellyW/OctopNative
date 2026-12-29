@@ -86,6 +86,9 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var pendingAttachments: [PendingAttachment] = []
     /// nil = endpoint missing / not loaded yet: model picker stays hidden.
     @Published private(set) var modelCatalog: [ResolvedModel]?
+    /// True once the catalog request finished; nil catalog after
+    /// that means the server lacks the endpoint (greyed picker).
+    @Published private(set) var modelCatalogLoaded = false
     @Published private(set) var selectedModelRef: String?
     @Published private(set) var conversationMode: String
     @Published private(set) var reasoningMode: String
@@ -95,6 +98,16 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var isSocketConnected = true
     @Published private(set) var connectionState: ChatConnectionState = .disconnected
     @Published private(set) var isCancelling = false
+    /// Stop pressed but server never confirmed within the ladder
+    /// (CancelEscalation): UI offers retry-stop / force-unlock
+    /// instead of an endless cancelling spinner.
+    @Published private(set) var cancelUnconfirmed = false
+    /// Local force-unlock after an unconfirmed stop. Server may
+    /// still be executing: send queue stays held (QueueGate) until
+    /// user confirms or thread proven idle — no double submission.
+    @Published private(set) var forceUnlocked = false
+    /// Busy turn, no frame for TurnWatchdog.threshold seconds.
+    @Published private(set) var isStalled = false
     /// Short-lived mood (`.done` / `.error`) shown for ~2 s after a
     /// turn ends, then the derived mood takes over again.
     @Published private(set) var transientMood: AvatarMood?
@@ -115,6 +128,7 @@ final class ChatViewModel: ObservableObject {
     /// same pending_id can never be answered twice.
     private var answeredHitlIds: Set<String> = []
     private var cancelTimeoutTask: Task<Void, Never>?
+    private var lastFrameAt = Date()
     private var didStart = false
     /// Payloads of local user messages, for resend after a failure.
     private var sentPayloads: [String: (text: String, attachments: [TurnAttachment])] = [:]
@@ -156,7 +170,12 @@ final class ChatViewModel: ObservableObject {
     }
 
     var canSend: Bool {
-        !isBusy && pendingHitl == nil && !isAnsweringHitl
+        QueueGate.canDrain(
+            isBusy: isBusy,
+            hasPendingHitl: pendingHitl != nil,
+            isAnsweringHitl: isAnsweringHitl,
+            heldAfterForceUnlock: forceUnlocked
+        )
     }
 
     /// Composer stays usable while a turn runs: extra messages queue
@@ -234,6 +253,9 @@ final class ChatViewModel: ObservableObject {
         flushStreamBuffers()
         cancelTimeoutTask?.cancel()
         cancelTimeoutTask = nil
+        isCancelling = false
+        cancelUnconfirmed = false
+        isStalled = false
         connectionPollTask?.cancel()
         connectionPollTask = nil
         clearTransientMood()
@@ -276,6 +298,15 @@ final class ChatViewModel: ObservableObject {
                 if connected != self.isSocketConnected {
                     self.isSocketConnected = connected
                 }
+                let stalled = TurnWatchdog.isStalled(
+                    isBusy: self.isBusy,
+                    hasPendingHitl: self.pendingHitl != nil,
+                    lastFrameAt: self.lastFrameAt,
+                    now: Date()
+                )
+                if stalled != self.isStalled {
+                    self.isStalled = stalled
+                }
             }
         }
     }
@@ -293,9 +324,14 @@ final class ChatViewModel: ObservableObject {
     /// when idle, refresh history. Safe to call repeatedly.
     func resync() {
         socket?.subscribe(threadId: thread.threadId)
-        if !isBusy {
-            Task { await loadHistory() }
-        }
+        Task { await loadHistory() }
+    }
+
+    /// Watchdog banner action: turn_status + history sync. Never
+    /// ends the turn locally, never resends anything.
+    func refreshTurnStatus() {
+        socket?.subscribe(threadId: thread.threadId)
+        Task { await loadHistory() }
     }
 
     private func markRead() {
@@ -364,7 +400,7 @@ final class ChatViewModel: ObservableObject {
         hasMoreHistory = page.hasMore
         nextOffset = Self.pageLimit
         if page.turnActive {
-            isBusy = true
+            markBusyFromServer()
             ensureStreamingMessage()
         }
         if let hitl = page.hitlPending, !hitl.pendingId.isEmpty,
@@ -718,6 +754,8 @@ final class ChatViewModel: ObservableObject {
         sentPayloads[messageId] = (text: text, attachments: attachments)
         pendingEchoText = text.isEmpty ? nil : text
         pendingEchoMessageId = messageId
+        lastFrameAt = Date()
+        isStalled = false
         turnHadError = false
         clearTransientMood()
         isBusy = true
@@ -782,6 +820,11 @@ final class ChatViewModel: ObservableObject {
         } catch {
             modelCatalog = nil
         }
+        modelCatalogLoaded = true
+    }
+
+    var modelPickerUnsupported: Bool {
+        modelCatalogLoaded && modelCatalog == nil
     }
 
     var modelPickerAvailable: Bool {
@@ -832,23 +875,115 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    /// Stop with an escalation ladder so a lost frame or ignored
+    /// cancel never wedges the thread in "executing": WS + HTTP
+    /// cancel now, re-subscribe at 3 s, both again at 8 s, at 15 s
+    /// cancelling clears into `cancelUnconfirmed` for retry /
+    /// force-unlock. See CancelEscalation.
     func stopTurn() {
-        guard isBusy, !isCancelling else { return }
+        guard isBusy || forceUnlocked, !isCancelling else { return }
         isCancelling = true
-        socket?.cancel(threadId: thread.threadId)
-        // HTTP stop as a fallback in case the socket is down.
-        if let api = session?.api {
-            let path = APIClient.threadPath(agentId: agent.agentId, threadId: thread.threadId) + "/cancel"
-            Task { try? await api.sendVoid(method: "POST", path: path) }
+        cancelUnconfirmed = false
+        if forceUnlocked {
+            forceUnlocked = false
+            isBusy = true
         }
-        // If turn.ended never arrives, ask for turn_status again
-        // instead of leaving the thread busy forever. The queue
-        // still waits for a confirmed idle state.
+        sendCancel()
         cancelTimeoutTask?.cancel()
         cancelTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard let self, !Task.isCancelled, self.isCancelling else { return }
-            self.socket?.subscribe(threadId: self.thread.threadId)
+            let started = Date()
+            var resubscribed = false
+            var retried = false
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, !Task.isCancelled else { return }
+                switch CancelEscalation.dueStep(
+                    elapsed: Date().timeIntervalSince(started),
+                    isBusy: self.isBusy,
+                    isCancelling: self.isCancelling,
+                    resubscribed: resubscribed,
+                    retried: retried
+                ) {
+                case .resubscribe:
+                    resubscribed = true
+                    self.socket?.subscribe(threadId: self.thread.threadId)
+                    Task { await self.loadHistory() }
+                case .retryCancel:
+                    retried = true
+                    self.sendCancel()
+                case .giveUp:
+                    self.isCancelling = false
+                    self.cancelUnconfirmed = true
+                    return
+                case nil:
+                    if !self.isCancelling || !self.isBusy { return }
+                }
+            }
+        }
+    }
+
+    /// WS + HTTP cancel together. HTTP `{cancelled:false}` means
+    /// no live turn server-side: calibrate via turn_status.
+    private func sendCancel() {
+        socket?.cancel(threadId: thread.threadId)
+        guard let api = session?.api else { return }
+        let path = APIClient.threadPath(
+            agentId: agent.agentId, threadId: thread.threadId) + "/cancel"
+        let threadId = thread.threadId
+        Task { [weak self] in
+            struct CancelReply: Decodable { var cancelled: Bool? }
+            if let reply: CancelReply = try? await api.send(
+                method: "POST", path: path
+            ), reply.cancelled == false {
+                self?.socket?.subscribe(threadId: threadId)
+            }
+        }
+    }
+
+    /// Local-only escape after unconfirmed stop / stall: clears
+    /// busy + cancelling, syncs history, holds the send queue
+    /// because the server may still be executing. Queued messages
+    /// release only on explicit confirmation or proven idle.
+    func forceUnlock() {
+        guard cancelUnconfirmed || isStalled else { return }
+        cancelTimeoutTask?.cancel()
+        cancelTimeoutTask = nil
+        isCancelling = false
+        cancelUnconfirmed = false
+        isStalled = false
+        // Hold queue before busy drops so didSet drain cannot fire
+        // into a possibly-live server turn.
+        forceUnlocked = true
+        finishStreaming()
+        isBusy = false
+        socket?.subscribe(threadId: thread.threadId)
+        Task { await loadHistory() }
+    }
+
+    func confirmSendQueuedAfterForceUnlock() {
+        guard forceUnlocked else { return }
+        forceUnlocked = false
+        drainQueue()
+    }
+
+    /// Server proved idle: release all stop holds, drain queue.
+    private func confirmIdleFromServer() {
+        clearCancelling()
+        cancelUnconfirmed = false
+        isStalled = false
+        let wasForceUnlocked = forceUnlocked
+        forceUnlocked = false
+        if wasForceUnlocked && !isBusy {
+            drainQueue()
+        }
+    }
+
+    /// Server busy truth, suppressed while force-unlocked so a
+    /// turn_status active cannot re-lock the escaped UI; the held
+    /// queue still prevents double submission, stop stays usable.
+    private func markBusyFromServer() {
+        if !forceUnlocked {
+            isBusy = true
         }
     }
 
@@ -872,6 +1007,8 @@ final class ChatViewModel: ObservableObject {
         }
         turnHadError = false
         clearTransientMood()
+        lastFrameAt = Date()
+        isStalled = false
         isBusy = true
         ensureStreamingMessage()
         do {
@@ -977,6 +1114,13 @@ final class ChatViewModel: ObservableObject {
     }
 
     func handle(_ frame: ServerFrame) {
+        switch frame {
+        case .pong, .unknown, .dashboardPush:
+            break
+        default:
+            lastFrameAt = Date()
+            if isStalled { isStalled = false }
+        }
         // Any non-stream frame (tool call, HITL, turn end, error…)
         // must observe all text streamed before it, in order.
         switch frame {
@@ -988,15 +1132,15 @@ final class ChatViewModel: ObservableObject {
         switch frame {
         case .token(let content, let threadId):
             guard isForThisThread(threadId) else { return }
-            isBusy = true
+            markBusyFromServer()
             bufferStream(text: content)
         case .reasoning(let content, let threadId):
             guard isForThisThread(threadId) else { return }
-            isBusy = true
+            markBusyFromServer()
             bufferStream(reasoning: content)
         case .toolCallChunk(let name, let args, let index, let displayName, let threadId):
             guard isForThisThread(threadId) else { return }
-            isBusy = true
+            markBusyFromServer()
             let toolName = displayName ?? name
             updateStreaming { message in
                 if let toolIndex = message.tools.firstIndex(where: {
@@ -1042,7 +1186,7 @@ final class ChatViewModel: ObservableObject {
             guard isForThisThread(threadId) else { return }
             clearTransientMood()
             pendingHitl = request
-            isBusy = true
+            markBusyFromServer()
             finishStreaming()
         case .user(let content, let threadId):
             guard isForThisThread(threadId) else { return }
@@ -1063,7 +1207,7 @@ final class ChatViewModel: ObservableObject {
             markPendingEchoSent()
             turnHadError = false
             clearTransientMood()
-            isBusy = true
+            markBusyFromServer()
             ensureStreamingMessage()
         case .done(let hitlPaused, let threadId):
             guard isForThisThread(threadId) else { return }
@@ -1073,7 +1217,7 @@ final class ChatViewModel: ObservableObject {
             // Busy clears on turn.ended, not here.
         case .turnEnded(_, _, let threadId):
             guard isForThisThread(threadId) else { return }
-            clearCancelling()
+            confirmIdleFromServer()
             let wasBusy = isBusy
             finishStreaming()
             if pendingHitl == nil {
@@ -1093,10 +1237,10 @@ final class ChatViewModel: ObservableObject {
         case .turnStatus(let active, let threadId):
             guard isForThisThread(threadId) else { return }
             if active {
-                isBusy = true
+                markBusyFromServer()
                 ensureStreamingMessage()
             } else if pendingHitl == nil {
-                clearCancelling()
+                confirmIdleFromServer()
                 finishStreaming()
                 isBusy = false
             }
@@ -1121,7 +1265,7 @@ final class ChatViewModel: ObservableObject {
             if !title.isEmpty {
                 threadTitle = title
             }
-        case .pong, .unknown, .dashboardPush:
+        case .pong, .unknown, .dashboardPush, .deviceToolCall:
             break
         }
     }

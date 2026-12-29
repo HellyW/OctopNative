@@ -59,20 +59,25 @@ struct AttachmentView: View {
                         .scaledToFill()
                 } else {
                     ZStack {
-                        Color.secondary.opacity(0.15)
+                        Theme.overlaySubtle
                         if isDownloading {
                             ProgressView()
                         } else {
                             Image(systemName: "photo")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.textSecondary)
                         }
                     }
                 }
             }
             .frame(width: 200, height: 150)
             .clipShape(
-                RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.radiusPill, style: .continuous)
             )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: Theme.radiusPill, style: .continuous)
+                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("图片附件 \(attachment.filename)")
@@ -97,11 +102,8 @@ struct AttachmentView: View {
             .padding(.horizontal, Theme.spacingM)
             .padding(.vertical, Theme.spacingS)
             .frame(minHeight: Theme.minTouchTarget)
-            .background(
-                (onDarkBubble ? Color.white.opacity(0.22) : Color.secondary.opacity(0.12)),
-                in: RoundedRectangle(cornerRadius: Theme.radiusM, style: .continuous)
-            )
-            .foregroundStyle(onDarkBubble ? Color.white : Color.primary)
+            .themeCard(radius: Theme.radiusInput)
+            .foregroundStyle(Theme.textPrimary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)

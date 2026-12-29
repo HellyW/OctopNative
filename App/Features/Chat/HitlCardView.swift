@@ -24,8 +24,11 @@ struct HitlCardView: View {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: isQuestionCard ? "questionmark.circle.fill" : "hand.raised.fill")
                     .foregroundStyle(Theme.warning)
+                    .frame(width: Theme.iconTile, height: Theme.iconTile)
+                    .background(Theme.warningBackground, in: Circle())
                 Text(isQuestionCard ? "需要你的回答" : "需要你的批准")
                     .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
                 Spacer()
                 if isAnswering {
                     ProgressView()
@@ -36,7 +39,7 @@ struct HitlCardView: View {
             if let message = request.message, !message.isEmpty {
                 Text(message)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
             }
 
             if isQuestionCard {
@@ -50,7 +53,7 @@ struct HitlCardView: View {
                     Text("提交回答")
                         .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primaryAction)
                 .disabled(isAnswering || !hasAnswer)
             } else {
                 ForEach(Array(request.actionRequests.enumerated()), id: \.offset) { _, action in
@@ -60,7 +63,7 @@ struct HitlCardView: View {
                         if !action.argsDisplayText.isEmpty {
                             Text(action.argsDisplayText)
                                 .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.textSecondary)
                                 .lineLimit(8)
                                 .textSelection(.enabled)
                         }
@@ -74,7 +77,7 @@ struct HitlCardView: View {
                         Text("拒绝")
                             .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.secondaryAction)
                     Button {
                         Haptics.success()
                         onDecide(repeated(.approve()))
@@ -82,20 +85,13 @@ struct HitlCardView: View {
                         Text("批准")
                             .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.primaryAction)
                 }
                 .disabled(isAnswering)
             }
         }
         .padding(Theme.spacingL)
-        .background(
-            Theme.warningBackground,
-            in: RoundedRectangle(cornerRadius: Theme.radiusL, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusL, style: .continuous)
-                .stroke(Theme.warning.opacity(0.35), lineWidth: 1)
-        }
+        .themeRaisedCard(radius: Theme.radiusActionCard)
     }
 
     @ViewBuilder
@@ -104,7 +100,7 @@ struct HitlCardView: View {
             if let header = question.header, !header.isEmpty {
                 Text(header)
                     .font(.caption.bold())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
             }
             Text(question.question)
                 .font(.subheadline)
@@ -117,26 +113,47 @@ struct HitlCardView: View {
                         Image(systemName: isSelected(option.label, index: index)
                               ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(isSelected(option.label, index: index)
-                                             ? Theme.accent : Color.secondary)
+                                             ? Theme.controlTint : Theme.textTertiary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.label)
                                 .foregroundStyle(.primary)
                             if let description = option.description, !description.isEmpty {
                                 Text(description)
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.textSecondary)
                             }
                         }
                         Spacer()
                     }
+                    .padding(.horizontal, Theme.spacingM)
                     .frame(minHeight: Theme.minTouchTarget)
+                    .background(
+                        isSelected(option.label, index: index)
+                            ? Theme.overlaySubtle : Color.clear,
+                        in: RoundedRectangle(
+                            cornerRadius: Theme.radiusField,
+                            style: .continuous))
+                    .overlay {
+                        RoundedRectangle(
+                            cornerRadius: Theme.radiusField,
+                            style: .continuous)
+                            .strokeBorder(
+                                isSelected(option.label, index: index)
+                                    ? Theme.borderStrong : Theme.borderSubtle,
+                                lineWidth: 1)
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
             TextField("或直接输入回答", text: freeTextBinding(index), axis: .vertical)
-                .textFieldStyle(.roundedBorder)
                 .lineLimit(1...3)
+                .padding(.horizontal, Theme.spacingM)
+                .padding(.vertical, Theme.spacingS)
+                .background(
+                    Theme.fill,
+                    in: RoundedRectangle(
+                        cornerRadius: Theme.radiusField, style: .continuous))
         }
     }
 

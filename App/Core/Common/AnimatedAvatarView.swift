@@ -81,7 +81,7 @@ struct AnimatedAvatarView: View {
                     .frame(width: size, height: size)
                     .clipShape(Circle())
                     .overlay {
-                        Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        Circle().strokeBorder(Theme.borderStrong, lineWidth: 1)
                     }
             }
         }
@@ -172,22 +172,24 @@ struct ChatStatusCapsule: View {
     @State private var pulsing = false
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Circle()
                 .fill(dotColor)
-                .frame(width: 7, height: 7)
+                .frame(width: 6, height: 6)
                 .opacity(mood.isActive && pulsing && !reduceMotion ? 0.35 : 1)
             Text("\(expertName) · \(mood.capsuleText)")
                 .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, Theme.spacingM)
+        .padding(.vertical, 6)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay {
-            Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+            Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
+        .shadow(color: Theme.shadowSoft, radius: 16, x: 0, y: 4)
         .onAppear { restartPulse() }
         .onChange(of: mood) { _, _ in restartPulse() }
         .accessibilityElement(children: .ignore)

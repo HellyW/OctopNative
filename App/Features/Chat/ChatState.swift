@@ -106,3 +106,82 @@ enum ToolArgsFormatter {
         return string
     }
 }
+
+/// Stop-turn escalation ladder. Pressing stop sends WS `cancel` +
+/// HTTP `POST …/cancel` immediately; if no `turn.ended` / inactive
+/// `turn_status` confirms within these windows the client first
+/// re-subscribes (3 s, with a history sync), then re-sends both
+/// cancels (8 s), then stops pretending: at 15 s `isCancelling`
+/// clears and the UI offers retry-stop / local force-unlock instead
+/// of spinning forever. Pure timing logic, unit-tested.
+enum CancelEscalation {
+    static let resubscribeAfter: TimeInterval = 3
+    static let retryCancelAfter: TimeInterval = 8
+    static let giveUpAfter: TimeInterval = 15
+
+    enum Step: Equatable {
+        case resubscribe
+        case retryCancel
+        case giveUp
+    }
+
+    /// The next ladder step due at `elapsed` seconds after stop was
+    /// pressed, given which steps already ran. Nil when nothing is
+    /// due yet, the turn already confirmed idle, or the ladder has
+    /// finished (the UI is then in the unconfirmed state, where the
+    /// user — not a timer — decides what happens next).
+    nonisolated static func dueStep(
+        elapsed: TimeInterval,
+        isBusy: Bool,
+        isCancelling: Bool,
+        resubscribed: Bool,
+        retried: Bool
+    ) -> Step? {
+        guard isBusy, isCancelling else { return nil }
+        if elapsed >= giveUpAfter {
+            return .giveUp
+        }
+        if elapsed >= retryCancelAfter, !retried {
+            return .retryCancel
+        }
+        if elapsed >= resubscribeAfter, !resubscribed {
+            return .resubscribe
+        }
+        return nil
+    }
+}
+
+/// Stall watchdog: a busy turn that produces no frame (token, tool,
+/// state) for `threshold` seconds is probably stuck server-side.
+/// The client only surfaces it — it never declares the turn over
+/// and never resends anything on its own.
+enum TurnWatchdog {
+    static let threshold: TimeInterval = 120
+
+    nonisolated static func isStalled(
+        isBusy: Bool,
+        hasPendingHitl: Bool,
+        lastFrameAt: Date,
+        now: Date
+    ) -> Bool {
+        guard isBusy, !hasPendingHitl else { return false }
+        return now.timeIntervalSince(lastFrameAt) >= threshold
+    }
+}
+
+/// Local send-queue gate. After a force-unlock the queue must not
+/// drain on its own: the server may still be running the old turn,
+/// and auto-sending would submit a second turn into it. The queue
+/// releases only when the user explicitly confirms, or a
+/// `turn_status` inactive / `turn.ended` proves the thread idle.
+enum QueueGate {
+    nonisolated static func canDrain(
+        isBusy: Bool,
+        hasPendingHitl: Bool,
+        isAnsweringHitl: Bool,
+        heldAfterForceUnlock: Bool
+    ) -> Bool {
+        !isBusy && !hasPendingHitl && !isAnsweringHitl
+            && !heldAfterForceUnlock
+    }
+}
