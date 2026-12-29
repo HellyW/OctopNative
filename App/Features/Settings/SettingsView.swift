@@ -188,7 +188,6 @@ struct SettingsView: View {
     /// with re-probe guidance while unproven/unsupported.
     @ViewBuilder
     private var connectAppsLink: some View {
-        _ = capabilityTick
         let state = session.capabilities.state(of: .connectApps)
         if let socket = session.probeSocket {
             NavigationLink {
