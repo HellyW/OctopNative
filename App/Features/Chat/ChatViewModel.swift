@@ -50,6 +50,8 @@ struct DisplayMessage: Identifiable, Equatable {
     var isStreaming: Bool
     var errorText: String?
     var sendFailed: Bool = false
+    /// Waiting in the local send queue (turn busy / HITL pending).
+    var isQueued: Bool = false
 
     var isUser: Bool { role == "user" }
 }
@@ -62,7 +64,17 @@ struct DisplayMessage: Identifiable, Equatable {
 @MainActor
 final class ChatViewModel: ObservableObject {
     @Published private(set) var messages: [DisplayMessage] = []
-    @Published private(set) var isBusy = false
+    @Published private(set) var isBusy = false {
+        didSet {
+            if !isBusy && oldValue {
+                drainQueue()
+            }
+        }
+    }
+    /// Turns typed while busy, sent one by one as each turn ends.
+    /// Octop runs one turn per thread; the queue makes continuous
+    /// sending feel like Muse without breaking official logic.
+    @Published private(set) var queuedCount = 0
     @Published private(set) var isLoadingHistory = false
     @Published private(set) var hasMoreHistory = false
     @Published private(set) var pendingHitl: HitlRequest?
@@ -96,6 +108,10 @@ final class ChatViewModel: ObservableObject {
     private var didStart = false
     /// Payloads of local user messages, for resend after a failure.
     private var sentPayloads: [String: (text: String, attachments: [TurnAttachment])] = [:]
+    private var queuedTurns: [(messageId: String, text: String,
+                               attachments: [TurnAttachment],
+                               localDataByPath: [String: Data])] = []
+    private var isDrainingQueue = false
     /// Streamed token/reasoning text waiting to be published. Tokens can
     /// arrive many times per frame; publishing each one re-renders the
     /// bubble (and re-parses its Markdown) per token, which reads as
@@ -131,6 +147,12 @@ final class ChatViewModel: ObservableObject {
 
     var canSend: Bool {
         !isBusy && pendingHitl == nil && !isAnsweringHitl
+    }
+
+    /// Composer stays usable while a turn runs: extra messages queue
+    /// locally and send automatically when the turn ends.
+    var canCompose: Bool {
+        !isAnsweringHitl
     }
 
     /// Header avatar/capsule state, derived from turn state only —
@@ -480,7 +502,7 @@ final class ChatViewModel: ObservableObject {
     func send(text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = pendingAttachments.compactMap { $0.uploaded }
-        guard canSend, !hasUnreadyAttachments,
+        guard canCompose, !hasUnreadyAttachments,
               !trimmed.isEmpty || !attachments.isEmpty else { return }
         let localDataByPath = Dictionary(
             pendingAttachments.compactMap { pending -> (String, Data)? in
@@ -490,7 +512,64 @@ final class ChatViewModel: ObservableObject {
             uniquingKeysWith: { first, _ in first }
         )
         pendingAttachments = []
-        deliver(text: trimmed, attachments: attachments, localDataByPath: localDataByPath)
+        if canSend {
+            deliver(text: trimmed, attachments: attachments, localDataByPath: localDataByPath)
+        } else {
+            enqueue(text: trimmed, attachments: attachments, localDataByPath: localDataByPath)
+        }
+    }
+
+    private func enqueue(
+        text: String,
+        attachments: [TurnAttachment],
+        localDataByPath: [String: Data]
+    ) {
+        let messageId = "local-" + UUID().uuidString
+        let displays = attachments.map { attachment in
+            AttachmentDisplay(
+                id: attachment.id, kind: attachment.kind,
+                filename: attachment.filename, url: attachment.url,
+                workspacePath: attachment.workspacePath,
+                mediaType: attachment.mediaType,
+                localData: attachment.isImage ? localDataByPath[attachment.workspacePath] : nil
+            )
+        }
+        messages.append(DisplayMessage(
+            id: messageId, role: "user", text: text,
+            reasoning: "", tools: [], attachments: displays,
+            isStreaming: false, errorText: nil, isQueued: true
+        ))
+        sentPayloads[messageId] = (text: text, attachments: attachments)
+        queuedTurns.append((messageId: messageId, text: text,
+                            attachments: attachments,
+                            localDataByPath: localDataByPath))
+        queuedCount = queuedTurns.count
+    }
+
+    /// Sends the next queued turn once the thread is free. Called on
+    /// every busy -> idle transition; one at a time, in order.
+    private func drainQueue() {
+        guard !isDrainingQueue, canSend, !queuedTurns.isEmpty else { return }
+        isDrainingQueue = true
+        defer { isDrainingQueue = false }
+        let next = queuedTurns.removeFirst()
+        queuedCount = queuedTurns.count
+        if let index = messages.firstIndex(where: { $0.id == next.messageId }) {
+            messages[index].isQueued = false
+        }
+        deliver(text: next.text, attachments: next.attachments,
+                localDataByPath: next.localDataByPath,
+                existingMessageId: next.messageId)
+    }
+
+    /// Removes a still-queued message before it is sent.
+    func cancelQueued(messageId: String) {
+        guard let index = queuedTurns.firstIndex(where: { $0.messageId == messageId })
+        else { return }
+        queuedTurns.remove(at: index)
+        queuedCount = queuedTurns.count
+        messages.removeAll { $0.id == messageId }
+        sentPayloads[messageId] = nil
     }
 
     private func deliver(
@@ -512,6 +591,7 @@ final class ChatViewModel: ObservableObject {
         if let index = messages.firstIndex(where: { $0.id == messageId }) {
             messages[index].sendFailed = false
             messages[index].errorText = nil
+            messages[index].isQueued = false
         } else {
             messages.append(DisplayMessage(
                 id: messageId, role: "user", text: text,

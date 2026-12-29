@@ -371,6 +371,7 @@ private struct ChatContentView: View {
                             isSpeaking: ttsPlayer.isSpeaking
                                 && ttsPlayer.speakingMessageId == message.id,
                             onResend: { viewModel.resend(messageId: message.id) },
+                            onCancelQueued: { viewModel.cancelQueued(messageId: message.id) },
                             onSpeak: {
                                 if let api = session.api {
                                     ttsPlayer.toggle(
@@ -570,7 +571,7 @@ private struct ChatContentView: View {
                         .foregroundStyle(.secondary)
                         .minTouchTarget()
                 }
-                .disabled(!viewModel.canSend)
+                .disabled(!viewModel.canCompose)
                 .accessibilityLabel("添加附件")
 
                 TextField("发消息", text: $draft, axis: .vertical)
@@ -584,7 +585,7 @@ private struct ChatContentView: View {
                             cornerRadius: Theme.radiusBubble, style: .continuous
                         )
                     )
-                    .disabled(!viewModel.canSend)
+                    .disabled(!viewModel.canCompose)
 
                 Button {
                     Haptics.light()
@@ -606,7 +607,7 @@ private struct ChatContentView: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.pressable)
-                .disabled(!viewModel.canSend)
+                .disabled(!viewModel.canCompose)
                 .accessibilityLabel(dictation.isRecording ? "结束听写" : "语音输入")
 
                 sendButton
@@ -627,7 +628,7 @@ private struct ChatContentView: View {
     /// to instant changes via `Theme.quick` returning nil.
     private var sendButton: some View {
         Group {
-            if viewModel.isBusy {
+            if viewModel.isBusy && !canSendDraft {
                 Button {
                     Haptics.light()
                     viewModel.stopTurn()
@@ -653,7 +654,7 @@ private struct ChatContentView: View {
                         .minTouchTarget()
                 }
                 .disabled(!canSendDraft)
-                .accessibilityLabel("发送")
+                .accessibilityLabel(viewModel.isBusy ? "排队发送" : "发送")
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
@@ -708,7 +709,7 @@ private struct ChatContentView: View {
     }
 
     private var canSendDraft: Bool {
-        viewModel.canSend
+        viewModel.canCompose
             && !viewModel.hasUnreadyAttachments
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || viewModel.hasReadyAttachments)
@@ -823,6 +824,7 @@ private struct MessageRow: View {
     var agentId: String
     var isSpeaking: Bool
     var onResend: () -> Void
+    var onCancelQueued: () -> Void
     var onSpeak: () -> Void
 
     @State private var reasoningExpanded = false
@@ -849,6 +851,13 @@ private struct MessageRow: View {
                     onResend()
                 } label: {
                     Label("重新发送", systemImage: "arrow.clockwise")
+                }
+            }
+            if message.isQueued {
+                Button(role: .destructive) {
+                    onCancelQueued()
+                } label: {
+                    Label("取消排队", systemImage: "xmark.circle")
                 }
             }
             if !message.isUser && !message.text.isEmpty {
@@ -906,11 +915,17 @@ private struct MessageRow: View {
                             )
                         )
                         .foregroundStyle(.white)
+                        .opacity(message.isQueued ? 0.55 : 1.0)
                 }
                 ForEach(message.attachments) { attachment in
                     AttachmentView(
                         agentId: agentId, attachment: attachment, onDarkBubble: true
                     )
+                }
+                if message.isQueued {
+                    Text("排队中，上一条回复完自动发送 · 长按取消")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 if message.sendFailed {
                     Text("发送失败，长按或点红圈重发")
