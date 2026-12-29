@@ -1,0 +1,153 @@
+import Foundation
+import UserNotifications
+
+/// Session socket: `WS /api/notifications/ws?token=…` — one per app
+/// while signed in. Pushes `dashboard_push` (cron reminders, proactive
+/// care, finished replies nobody was subscribed to). Same heartbeat /
+/// reconnect discipline as the chat socket. Device-tool frames that
+/// share this socket on newer servers decode to `.unknown` and are
+/// ignored in this version.
+@MainActor
+final class SessionSocket {
+    var onDashboardPush: (@MainActor (String?, String?, String, String?) -> Void)?
+
+    private let baseURL: URL
+    private let tokenProvider: @MainActor () -> String
+
+    private var task: URLSessionWebSocketTask?
+    private var pingTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var intentionalClose = false
+    private var reconnectAttempt = 0
+
+    init(baseURL: URL, tokenProvider: @escaping @MainActor () -> String) {
+        self.baseURL = baseURL
+        self.tokenProvider = tokenProvider
+    }
+
+    func connect() {
+        intentionalClose = false
+        guard task == nil else { return }
+        openSocket()
+    }
+
+    func disconnect() {
+        intentionalClose = true
+        pingTask?.cancel()
+        pingTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+    }
+
+    private func socketURL() -> URL? {
+        WebSocketURL.make(
+            baseURL: baseURL,
+            path: "/api/notifications/ws",
+            token: tokenProvider()
+        )
+    }
+
+    private func openSocket() {
+        guard let url = socketURL() else { return }
+        let socket = URLSession.shared.webSocketTask(with: url)
+        task = socket
+        socket.resume()
+        startPing()
+        receiveLoop(on: socket)
+    }
+
+    private func startPing() {
+        pingTask?.cancel()
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: SocketReconnectPolicy.heartbeatNanoseconds)
+                guard let self, !Task.isCancelled else { return }
+                self.sendPing()
+            }
+        }
+    }
+
+    private func sendPing() {
+        guard let task,
+              let data = try? JSONSerialization.data(withJSONObject: ["type": "ping"]),
+              let text = String(data: data, encoding: .utf8) else {
+            return
+        }
+        task.send(.string(text)) { _ in }
+    }
+
+    private func receiveLoop(on socket: URLSessionWebSocketTask) {
+        socket.receive { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .success(let message):
+                    self.reconnectAttempt = 0
+                    let data: Data?
+                    switch message {
+                    case .string(let text):
+                        data = text.data(using: .utf8)
+                    case .data(let raw):
+                        data = raw
+                    @unknown default:
+                        data = nil
+                    }
+                    if let data,
+                       case .dashboardPush(let agentId, let threadId, let text, let agentName)
+                        = ServerFrame.decode(from: data) {
+                        self.onDashboardPush?(agentId, threadId, text, agentName)
+                    }
+                    if self.task === socket {
+                        self.receiveLoop(on: socket)
+                    }
+                case .failure:
+                    if self.task === socket {
+                        self.task = nil
+                        self.pingTask?.cancel()
+                        self.pingTask = nil
+                        self.scheduleReconnect()
+                    }
+                }
+            }
+        }
+    }
+
+    private func scheduleReconnect() {
+        guard !intentionalClose else { return }
+        reconnectAttempt += 1
+        let attempt = reconnectAttempt
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(
+                nanoseconds: SocketReconnectPolicy.sleepNanoseconds(attempt: attempt)
+            )
+            guard let self, !Task.isCancelled, !self.intentionalClose else { return }
+            self.openSocket()
+        }
+    }
+}
+
+/// Local notifications for `dashboard_push` while the app is in the
+/// background. Foreground pushes only refresh the conversation list —
+/// the user is already looking at the app.
+enum LocalNotifier {
+    static func requestAuthorization() {
+        UNUserNotificationCenter.current()
+            .requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
+    }
+
+    static func post(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title.isEmpty ? "Octop" : title
+        content.body = body
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: UUID().uuidString,
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+}

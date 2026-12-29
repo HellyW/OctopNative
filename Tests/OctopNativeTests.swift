@@ -1,0 +1,657 @@
+import XCTest
+@testable import OctopNative
+
+final class BaseURLNormalizationTests: XCTestCase {
+    func testAddsHTTPSWhenSchemeMissing() {
+        XCTAssertEqual(
+            APIClient.normalizeBaseURL("example.com")?.absoluteString,
+            "https://example.com"
+        )
+        XCTAssertEqual(
+            APIClient.normalizeBaseURL("example.com:8080")?.absoluteString,
+            "https://example.com:8080"
+        )
+    }
+
+    func testKeepsHTTPAndSubPathPrefix() {
+        XCTAssertEqual(
+            APIClient.normalizeBaseURL("http://nas.local:8080/octop/")?.absoluteString,
+            "http://nas.local:8080/octop"
+        )
+    }
+
+    func testStripsTrailingSlashQueryAndFragment() {
+        XCTAssertEqual(
+            APIClient.normalizeBaseURL("https://Example.COM/prefix/?x=1#frag")?.absoluteString,
+            "https://example.com/prefix"
+        )
+    }
+
+    func testRejectsInvalidInput() {
+        XCTAssertNil(APIClient.normalizeBaseURL(""))
+        XCTAssertNil(APIClient.normalizeBaseURL("   "))
+        XCTAssertNil(APIClient.normalizeBaseURL("not a url"))
+        XCTAssertNil(APIClient.normalizeBaseURL("ftp://example.com"))
+        XCTAssertNil(APIClient.normalizeBaseURL("https://"))
+    }
+
+    func testAgentPathEncodesBridgeColons() {
+        XCTAssertEqual(
+            APIClient.agentPath("bridge:conn1:main"),
+            "/api/agents/bridge%3Aconn1%3Amain"
+        )
+    }
+}
+
+final class ServerFrameDecodingTests: XCTestCase {
+    private func frame(_ json: String) -> ServerFrame {
+        ServerFrame.decode(from: Data(json.utf8))
+    }
+
+    func testTokenAndReasoning() {
+        XCTAssertEqual(
+            frame(#"{"type":"token","content":"你好","thread_id":"t1"}"#),
+            .token(content: "你好", threadId: "t1")
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"reasoning","content":"想想"}"#),
+            .reasoning(content: "想想", threadId: nil)
+        )
+    }
+
+    func testLifecycleAndStatus() {
+        XCTAssertEqual(
+            frame(#"{"type":"turn.started","turn_id":"u1","seq":1,"phase":"run","thread_id":"t1"}"#),
+            .turnStarted(turnId: "u1", threadId: "t1")
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"turn.ended","turn_id":"u1","failed":false,"thread_id":"t1"}"#),
+            .turnEnded(failed: false, hitlPaused: false, threadId: "t1")
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"turn_status","thread_id":"t1","active":true}"#),
+            .turnStatus(active: true, threadId: "t1")
+        )
+        XCTAssertEqual(frame(#"{"type":"pong"}"#), .pong)
+        XCTAssertEqual(
+            frame(#"{"type":"done","hitl_paused":true,"thread_id":"t1"}"#),
+            .done(hitlPaused: true, threadId: "t1")
+        )
+    }
+
+    func testToolCallChunkAndHarnessToolResult() {
+        XCTAssertEqual(
+            frame(#"{"type":"tool_call_chunk","name":"search","args":"{\"q\":","index":0,"display_name":"搜索"}"#),
+            .toolCallChunk(name: "search", args: "{\"q\":", index: 0, displayName: "搜索", threadId: nil)
+        )
+        let result = frame(
+            #"{"type":"tool_result","node":"tools","messages":[{"type":"tool","content":"结果文本","name":"search","tool_call_id":"c1","status":"ok"}]}"#
+        )
+        XCTAssertEqual(result, .toolResult(name: "search", outputText: "结果文本", threadId: nil))
+    }
+
+    func testFlatToolResultAndErrorAndTitleAndAttachmentAndUser() {
+        XCTAssertEqual(
+            frame(#"{"type":"tool_result","name":"calc","id":"c2","output":"42"}"#),
+            .toolResult(name: "calc", outputText: "42", threadId: nil)
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"error","message":"炸了","error_code":"BOOM","thread_id":"t1"}"#),
+            .error(message: "炸了", code: "BOOM", threadId: "t1")
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"thread_title","thread_id":"t1","title":"新标题"}"#),
+            .threadTitle(title: "新标题", threadId: "t1")
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"attachment","kind":"image","url":"/api/x","filename":"a.png","mime_type":"image/png"}"#),
+            .attachment(kind: "image", url: "/api/x", filename: "a.png",
+                        mimeType: "image/png", path: nil, threadId: nil)
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"user","content":"hi","thread_id":"t1"}"#),
+            .user(content: "hi", threadId: "t1")
+        )
+    }
+
+    func testHitlRequiredWithQuestions() {
+        let json = """
+        {"type":"hitl_required","thread_id":"t1","request":{
+          "pending_id":"p1",
+          "action_requests":[{"name":"ask_user_question","args":{"questions":[
+            {"question":"选哪个？","header":"方案","multi_select":false,
+             "options":[{"label":"A","description":"快"},{"label":"B"}]}
+          ]}}],
+          "review_configs":[{"action_name":"ask_user_question","allowed_decisions":["respond"]}]
+        }}
+        """
+        guard case .hitlRequired(let request, let threadId) = frame(json) else {
+            return XCTFail("expected hitlRequired")
+        }
+        XCTAssertEqual(threadId, "t1")
+        XCTAssertEqual(request.pendingId, "p1")
+        XCTAssertEqual(request.actionRequests.count, 1)
+        let questions = request.actionRequests[0].questions
+        XCTAssertEqual(questions.count, 1)
+        XCTAssertEqual(questions[0].question, "选哪个？")
+        XCTAssertEqual(questions[0].options.map { $0.label }, ["A", "B"])
+        XCTAssertEqual(questions[0].options[0].description, "快")
+    }
+
+    func testUnknownFrameDegrades() {
+        XCTAssertEqual(
+            frame(#"{"type":"steer.ack","status":"queued"}"#),
+            .unknown(type: "steer.ack")
+        )
+        XCTAssertEqual(
+            frame(#"{"type":"brand_new_frame","payload":{"x":1}}"#),
+            .unknown(type: "brand_new_frame")
+        )
+        XCTAssertEqual(frame("not json"), .unknown(type: ""))
+        XCTAssertEqual(frame(#"{"no_type":true}"#), .unknown(type: ""))
+    }
+}
+
+final class ErrorEnvelopeTests: XCTestCase {
+    func testOctopEnvelope() {
+        let data = Data(#"{"error":{"code":"AUTH_FAILED","message":"密码错误","details":{}}}"#.utf8)
+        let error = APIError.parse(status: 401, data: data)
+        XCTAssertEqual(error.code, "AUTH_FAILED")
+        XCTAssertEqual(error.message, "密码错误")
+        XCTAssertTrue(error.isUnauthorized)
+    }
+
+    func testUserDisabled() {
+        let data = Data(#"{"error":{"code":"USER_DISABLED","message":"disabled"}}"#.utf8)
+        let error = APIError.parse(status: 403, data: data)
+        XCTAssertTrue(error.isUserDisabled)
+    }
+
+    func testBareFastAPIDetail() {
+        let data = Data(#"{"detail":"Not Found"}"#.utf8)
+        let error = APIError.parse(status: 404, data: data)
+        XCTAssertEqual(error.message, "Not Found")
+        XCTAssertTrue(error.isMissingEndpoint)
+    }
+
+    func testSetupRequiredBody() {
+        let data = Data(#"{"setup_required":true}"#.utf8)
+        let error = APIError.parse(status: 503, data: data)
+        XCTAssertEqual(error.code, "SETUP_REQUIRED")
+    }
+
+    func testGarbageBody() {
+        let error = APIError.parse(status: 500, data: Data("oops".utf8))
+        XCTAssertEqual(error.code, "HTTP_500")
+        XCTAssertEqual(error.displayMessage, "请求失败（500）")
+    }
+}
+
+final class HistoryDecodingTests: XCTestCase {
+    func testTolerantHistoryPage() throws {
+        let json = """
+        {
+          "thread_id": "t1",
+          "has_more": true,
+          "limit": 50,
+          "offset": 0,
+          "turn_active": false,
+          "hitl_pending": null,
+          "some_future_field": {"nested": true},
+          "messages": [
+            {"id":"m1","role":"user","timestamp":1767000000000,
+             "content":[{"type":"text","text":"问题"}],
+             "inbound_attachments":[{"filename":"a.png","media_type":"image/png","kind":"image","workspace_path":"inbound/a.png"}]},
+            {"id":"m2","role":"assistant","timestamp":1767000001,
+             "content":[
+               {"type":"thinking","thinking":"思考"},
+               {"type":"tool_use","name":"search","id":"c1","input":{"q":"x"}},
+               {"type":"text","text":"回答"},
+               {"type":"future_block","whatever":1}
+             ]},
+            {"role":"tool","content":[
+               {"type":"tool_result","id":"c1","name":"search","output":"工具结果"}
+             ]},
+            {"id":"m4","role":"assistant","content":"纯文本内容"}
+          ]
+        }
+        """
+        let page = try JSONDecoder().decode(HistoryPage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.threadId, "t1")
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.messages.count, 4)
+        XCTAssertEqual(page.messages[0].readableText, "问题")
+        XCTAssertEqual(page.messages[0].inboundAttachments.first?.filename, "a.png")
+        // Millisecond and second timestamps both land in 2025-12.
+        XCTAssertNotNil(page.messages[0].timestamp)
+        XCTAssertNotNil(page.messages[1].timestamp)
+        XCTAssertEqual(page.messages[3].readableText, "纯文本内容")
+
+        let display = ChatViewModel.displayMessages(from: page.messages)
+        // user + assistant (tool row folded in) + plain assistant
+        XCTAssertEqual(display.count, 3)
+        XCTAssertEqual(display[1].reasoning, "思考")
+        XCTAssertEqual(display[1].text, "回答")
+        XCTAssertEqual(display[1].tools.count, 1)
+        XCTAssertEqual(display[1].tools[0].resultText, "工具结果")
+    }
+
+    func testHitlPendingBooleanDegradesToNil() throws {
+        let json = """
+        {"thread_id":"t1","messages":[],"has_more":false,
+         "turn_active":true,"hitl_pending":true}
+        """
+        let page = try JSONDecoder().decode(HistoryPage.self, from: Data(json.utf8))
+        XCTAssertNil(page.hitlPending)
+        XCTAssertTrue(page.turnActive)
+    }
+
+    func testThreadEpochZeroAndISO() throws {
+        let json = """
+        [
+          {"thread_id":"a","title":"  标题  ","last_active":0,"created_at":1767000000,
+           "pinned":true,"unread_count":2,"turn_active":false},
+          {"thread_id":"b","last_active":"2026-12-29T12:00:00Z","pinned":false}
+        ]
+        """
+        let threads = try JSONDecoder().decode([ThreadSummary].self, from: Data(json.utf8))
+        XCTAssertNil(threads[0].lastActive)
+        XCTAssertNotNil(threads[0].createdAt)
+        XCTAssertEqual(threads[0].displayTitle, "标题")
+        XCTAssertNotNil(threads[1].lastActive)
+        XCTAssertEqual(threads[1].displayTitle, "新对话")
+    }
+
+    func testAgentAndLoginDecoding() throws {
+        let agentJSON = """
+        {"id":7,"agent_id":"main","name":"主专家","kind":"expert","state":"running",
+         "unread_count":3,"is_shared":false,"member_ids":[],"future":1}
+        """
+        let agent = try JSONDecoder().decode(AgentSummary.self, from: Data(agentJSON.utf8))
+        XCTAssertEqual(agent.rowID, "7")
+        XCTAssertEqual(agent.agentId, "main")
+        XCTAssertEqual(agent.unreadCount, 3)
+
+        let loginJSON = """
+        {"mfa_required":true,"mfa_token":"tok","methods":["totp","recovery"],"user_hint":"a***"}
+        """
+        let login = try JSONDecoder().decode(LoginResponse.self, from: Data(loginJSON.utf8))
+        XCTAssertTrue(login.mfaRequired)
+        XCTAssertEqual(login.methods, ["totp", "recovery"])
+        XCTAssertNil(login.accessToken)
+    }
+}
+
+final class MarkdownSegmentTests: XCTestCase {
+    func testCodeFenceSplit() {
+        let segments = MarkdownText.segments(of: "前言\n```swift\nlet a = 1\n```\n结尾")
+        XCTAssertEqual(segments.count, 3)
+        XCTAssertEqual(segments[1], .code("let a = 1"))
+    }
+
+    func testPlainText() {
+        XCTAssertEqual(MarkdownText.segments(of: "你好 **世界**"), [.markdown("你好 **世界**")])
+    }
+}
+
+final class ExtraModelDecodingTests: XCTestCase {
+    func testResolvedModelRef() throws {
+        let json = """
+        [{"provider_name":"prov","model":"m-1","name":"Model One","reasoning":true},
+         {"provider_name":"prov2","model":"m-2"}]
+        """
+        let models = try JSONDecoder().decode([ResolvedModel].self, from: Data(json.utf8))
+        XCTAssertEqual(models.count, 2)
+        XCTAssertEqual(models[0].ref, "prov/m-1")
+        XCTAssertEqual(models[0].displayName, "Model One")
+        XCTAssertEqual(models[1].displayName, "m-2")
+    }
+
+    func testUploadResultAndTurnAttachment() throws {
+        let json = """
+        {"workspace_path":"inbound/a.png","url":"/api/agents/main/media/preview?source=inbound%2Fa.png",
+         "filename":"a.png","media_type":"image/png"}
+        """
+        let upload = try JSONDecoder().decode(UploadResult.self, from: Data(json.utf8))
+        let attachment = TurnAttachment(upload: upload)
+        XCTAssertTrue(attachment.isImage)
+        XCTAssertEqual(attachment.kind, "image")
+        XCTAssertEqual(attachment.workspacePath, "inbound/a.png")
+    }
+
+    func testUsageSummary() throws {
+        let json = """
+        {"window":"last_30d","granularity":"by_day","range_start":1,"range_end":2,
+         "input_tokens":100,"uncached_input_tokens":60,"cache_read_tokens":40,
+         "cache_write_tokens":0,"output_tokens":50,"reasoning_tokens":10,
+         "total_tokens":160,"model_calls":3,"turns":2,"cache_hit_percent":40,
+         "avg_per_turn":80.0,
+         "buckets":[{"key":"2026-12-29","label":"2026-12-29","input_tokens":100,
+           "output_tokens":50,"total_tokens":160,"turns":2}]}
+        """
+        let summary = try JSONDecoder().decode(UsageSummary.self, from: Data(json.utf8))
+        XCTAssertEqual(summary.totalTokens, 160)
+        XCTAssertEqual(summary.cacheHitPercent, 40)
+        XCTAssertEqual(summary.buckets.first?.displayLabel, "2026-12-29")
+    }
+
+    func testKnowledgeBaseAndDocument() throws {
+        let baseJSON = """
+        {"knowledge_base_id":"kb1","name":"资料","description":null,"shared":true,
+         "owner_user_id":7,"owner_username":"someone","doc_count":3,"default_open":true}
+        """
+        let base = try JSONDecoder().decode(KnowledgeBase.self, from: Data(baseJSON.utf8))
+        XCTAssertEqual(base.id, "kb1")
+        XCTAssertEqual(base.ownerUserId, "7")
+        XCTAssertTrue(base.defaultOpen)
+
+        let docJSON = """
+        [{"id":"d1","document_id":"d1","path":"notes/a.md","filename":"a.md",
+          "is_dir":false,"byte_size":2048,"status":"processing","chunk_count":0},
+         {"path":"notes","filename":"notes","is_dir":true}]
+        """
+        let docs = try JSONDecoder().decode(
+            [KnowledgeDocument].self, from: Data(docJSON.utf8)
+        )
+        XCTAssertTrue(docs[0].isIndexing)
+        XCTAssertEqual(docs[0].statusText, "索引中")
+        XCTAssertTrue(docs[1].isDir)
+        XCTAssertEqual(docs[1].id, "notes")
+    }
+
+    func testKnowledgeCapability() throws {
+        let json = """
+        {"feature_enabled":true,"usable":true,
+         "limits":{"max_bases_per_owner":5,"max_docs_per_kb":100,
+                   "max_document_bytes":10485760}}
+        """
+        let capability = try JSONDecoder().decode(
+            KnowledgeCapability.self, from: Data(json.utf8)
+        )
+        XCTAssertTrue(capability.usable)
+        XCTAssertEqual(capability.maxDocumentBytes, 10485760)
+    }
+
+    func testCronJobTriggerText() throws {
+        let json = """
+        [{"id":"c1","name":"晨报","trigger":"cron:0 9 * * *","prompt":"汇报",
+          "enabled":true,"task_type":"agent","last_run_at":1767000000,
+          "last_status":"ok"},
+         {"id":"c2","name":null,"trigger":"interval:3600","prompt":"喝水",
+          "enabled":false,"task_type":"text"}]
+        """
+        let jobs = try JSONDecoder().decode([CronJob].self, from: Data(json.utf8))
+        XCTAssertEqual(jobs[0].displayName, "晨报")
+        XCTAssertEqual(jobs[0].triggerText, "Cron 0 9 * * *")
+        XCTAssertNotNil(jobs[0].lastRunAt)
+        XCTAssertEqual(jobs[1].displayName, "喝水")
+        XCTAssertEqual(jobs[1].triggerText, "每 1 小时")
+    }
+
+    func testVoiceModels() throws {
+        let active = try JSONDecoder().decode(
+            ActiveVoice.self,
+            from: Data(#"{"stt":"browser","tts":"browser","stt_realtime":false}"#.utf8)
+        )
+        XCTAssertEqual(active.stt, "browser")
+        let providers = try JSONDecoder().decode(
+            [VoiceProvider].self,
+            from: Data(#"[{"id":3,"name":"cloud-stt","kind":"tencent","capability":"stt","enabled":true}]"#.utf8)
+        )
+        XCTAssertEqual(providers[0].id, "3")
+        XCTAssertTrue(providers[0].supports("stt"))
+        XCTAssertFalse(providers[0].supports("tts"))
+    }
+
+    func testPreferencesAndAgentStatus() throws {
+        let preferences = try JSONDecoder().decode(
+            Preferences.self,
+            from: Data(#"{"locale":"zh","preferred_model":null,"timezone":"Asia/Shanghai"}"#.utf8)
+        )
+        XCTAssertEqual(preferences.locale, "zh")
+
+        let status = try JSONDecoder().decode(
+            AgentStatus.self,
+            from: Data(#"{"state":"running","last_error":null,"channels":[{"id":"1","kind":"web","name":"网页"}],"cron_jobs":[{"id":"c1"}]}"#.utf8)
+        )
+        XCTAssertEqual(status.stateText, "运行中")
+        XCTAssertEqual(status.channelNames, ["网页"])
+        XCTAssertEqual(status.cronJobCount, 1)
+    }
+
+    func testToolSettingsShapes() {
+        let arrayShape = ToolSettings.decode(
+            from: Data(#"{"tools":[{"name":"search","enabled":true},{"name":"shell","enabled":false}]}"#.utf8)
+        )
+        XCTAssertEqual(arrayShape.toggles.count, 2)
+        XCTAssertEqual(arrayShape.toggles[1].enabled, false)
+        XCTAssertNotNil(arrayShape.encodedBody())
+
+        let mapShape = ToolSettings.decode(
+            from: Data(#"{"search":true,"shell":false,"other":"x"}"#.utf8)
+        )
+        XCTAssertEqual(mapShape.toggles.map { $0.name }, ["search", "shell"])
+
+        let nested = ToolSettings.decode(
+            from: Data(#"{"settings":{"search":false}}"#.utf8)
+        )
+        XCTAssertEqual(nested.toggles.first?.enabled, false)
+
+        let garbage = ToolSettings.decode(from: Data("nope".utf8))
+        XCTAssertTrue(garbage.toggles.isEmpty)
+    }
+
+    func testDashboardPushFrame() {
+        let frame = ServerFrame.decode(
+            from: Data(#"{"type":"dashboard_push","agent_id":"main","thread_id":"t1","text":"提醒内容","agent_name":"主专家"}"#.utf8)
+        )
+        XCTAssertEqual(
+            frame,
+            .dashboardPush(
+                agentId: "main", threadId: "t1",
+                text: "提醒内容", agentName: "主专家"
+            )
+        )
+    }
+
+    func testThreadReasoningFields() throws {
+        let json = """
+        {"thread_id":"t1","pinned":false,"conversation_mode":"plan",
+         "reasoning_mode":"enabled","reasoning_effort":"high",
+         "model_ref":"prov/m-1"}
+        """
+        let thread = try JSONDecoder().decode(ThreadSummary.self, from: Data(json.utf8))
+        XCTAssertEqual(thread.conversationMode, "plan")
+        XCTAssertEqual(thread.reasoningMode, "enabled")
+        XCTAssertEqual(thread.modelRef, "prov/m-1")
+    }
+}
+
+final class VoiceCallTests: XCTestCase {
+    func testVoiceFallback() {
+        XCTAssertEqual(CallVoices.all.count, 12)
+        XCTAssertEqual(CallVoices.knownID("longanqian_v3.1"), "longanqian_v3.1")
+        XCTAssertEqual(CallVoices.knownID("no-such-voice"), CallVoices.defaultID)
+        XCTAssertEqual(CallVoices.knownID(nil), CallVoices.defaultID)
+    }
+
+    func testKeyCleaningAndHint() {
+        XCTAssertEqual(CallSettings.cleanKey("  abc123  "), "abc123")
+        XCTAssertNil(CallSettings.cleanKey(""))
+        XCTAssertNil(CallSettings.cleanKey("has space"))
+        XCTAssertNil(CallSettings.cleanKey(String(repeating: "a", count: 300)))
+        XCTAssertEqual(CallSettings.keyHint("12345678ab12"), "****ab12")
+        XCTAssertEqual(CallSettings.keyHint("short"), "****")
+    }
+
+    func testEndpointCleaning() {
+        XCTAssertEqual(CallSettings.cleanURL(""), CallSettings.defaultURL)
+        XCTAssertEqual(
+            CallSettings.cleanURL("wss://example.com/realtime/?x=1"),
+            "wss://example.com/realtime")
+        XCTAssertNil(CallSettings.cleanURL("https://example.com"))
+        XCTAssertEqual(CallSettings.cleanModel(""), CallSettings.defaultModel)
+        XCTAssertEqual(CallSettings.cleanModel("qwen-audio-3.1"), "qwen-audio-3.1")
+        XCTAssertNil(CallSettings.cleanModel("bad model!"))
+        let endpoint = CallEndpoint()
+        XCTAssertTrue(endpoint.isDefault)
+        XCTAssertEqual(
+            endpoint.socketURL()?.absoluteString,
+            CallSettings.defaultURL + "?model=" + CallSettings.defaultModel)
+    }
+
+    func testPrefsTolerantParse() {
+        XCTAssertEqual(CallPrefs.parse(nil), CallPrefs())
+        XCTAssertEqual(CallPrefs.parse(Data("nope".utf8)), CallPrefs())
+        let parsed = CallPrefs.parse(Data(
+            #"{"voice":"gone","greeting":false,"agentVoices":{"a1":"libai_v3.1","a2":"gone"},"costMode":"saver","sensitivity":"high"}"#.utf8))
+        XCTAssertEqual(parsed.voice, CallVoices.defaultID)
+        XCTAssertFalse(parsed.greeting)
+        XCTAssertTrue(parsed.speaker)
+        XCTAssertEqual(parsed.agentVoices, ["a1": "libai_v3.1"])
+        XCTAssertEqual(parsed.voice(for: "a1"), "libai_v3.1")
+        XCTAssertEqual(parsed.voice(for: "other"), CallVoices.defaultID)
+        XCTAssertEqual(parsed.costMode, .saver)
+        XCTAssertEqual(parsed.sensitivity, .high)
+        XCTAssertEqual(parsed.sensitivity.vadThreshold, 0.55)
+    }
+
+    func testInstructionsBuild() {
+        let recent = (0..<15).map {
+            CallLine(isUser: $0 % 2 == 0, text: "第\($0)句")
+        }
+        let text = CallPrompts.buildInstructions(
+            name: "杜晓若",
+            now: Date(timeIntervalSince1970: 0),
+            timezone: TimeZone(identifier: "Asia/Shanghai")!,
+            persona: ["SOUL.md": "说话简短。"],
+            recent: recent,
+            tasksEnabled: true,
+            greeting: true)
+        XCTAssertTrue(text.contains("你是「杜晓若」"))
+        XCTAssertTrue(text.contains("说话简短。"))
+        XCTAssertTrue(text.contains("run_bot_task"))
+        XCTAssertTrue(text.contains("打个招呼"))
+        // Only the last 12 lines survive.
+        XCTAssertFalse(text.contains("第2句"))
+        XCTAssertTrue(text.contains("第14句"))
+
+        let noTasks = CallPrompts.buildInstructions(
+            name: "Ops", now: Date(), timezone: .current,
+            persona: [:], recent: [], tasksEnabled: false, greeting: false)
+        XCTAssertTrue(noTasks.contains("不能操作文件"))
+        XCTAssertFalse(noTasks.contains("run_bot_task"))
+    }
+
+    func testNotesAndShortResult() {
+        XCTAssertTrue(CallPrompts.noteText(.confirm(summary: "发邮件"))
+            .contains("confirm_bot_task"))
+        XCTAssertTrue(CallPrompts.noteText(.done(result: "好了"))
+            .contains("完整内容已经发在聊天里"))
+        XCTAssertTrue(CallPrompts.noteText(.approvedOnScreen)
+            .contains("屏幕上同意"))
+        let long = String(repeating: "字", count: 2000)
+        XCTAssertEqual(CallPrompts.shortResult(long).count, 1200)
+        XCTAssertEqual(CallPrompts.shortResult("a  b\n c"), "a b c")
+        XCTAssertEqual(CallPrompts.taskTitle("查一下  明天的天气"), "查一下 明天的天气")
+    }
+
+    func testTaskArguments() {
+        XCTAssertEqual(
+            CallPrompts.taskArguments(#"{"task":"查天气"}"#)["task"] as? String,
+            "查天气")
+        XCTAssertEqual(
+            CallPrompts.taskArguments(["approve": true])["approve"] as? Bool,
+            true)
+        XCTAssertTrue(CallPrompts.taskArguments("not json").isEmpty)
+        XCTAssertTrue(CallPrompts.taskArguments(nil).isEmpty)
+        XCTAssertTrue(CallPrompts.taskArguments("[1,2]").isEmpty)
+        let specs = CallPrompts.taskToolSpecs()
+        XCTAssertEqual(specs.count, 3)
+    }
+
+    func testErrorMapping() {
+        XCTAssertEqual(CallErrorCode.fromHandshakeStatus(401), .keyInvalid)
+        XCTAssertEqual(CallErrorCode.fromHandshakeStatus(403), .keyInvalid)
+        XCTAssertEqual(CallErrorCode.fromHandshakeStatus(402), .keyNoBalance)
+        XCTAssertEqual(CallErrorCode.fromHandshakeStatus(429), .busy)
+        XCTAssertEqual(CallErrorCode.fromHandshakeStatus(503), .unavailable)
+        XCTAssertEqual(CallErrorCode.fromHandshakeStatus(500), .network)
+        XCTAssertEqual(
+            CallErrorCode.fromEventError(["code": "InvalidApiKey"]),
+            .keyInvalid)
+        XCTAssertEqual(
+            CallErrorCode.fromEventError(["code": "Arrearage"]),
+            .keyNoBalance)
+        XCTAssertEqual(
+            CallErrorCode.fromEventError(["code": "whatever"]),
+            .unavailable)
+        XCTAssertTrue(CallErrorCode.isIdleClose(
+            ["code": "response_idle_timeout"]))
+        XCTAssertFalse(CallErrorCode.isIdleClose(["code": "other"]))
+        XCTAssertTrue(CallErrorCode.keyRequired.isKeyProblem)
+        XCTAssertFalse(CallErrorCode.network.isKeyProblem)
+    }
+
+    func testSessionConfig() {
+        let quality = RealtimeClient.sessionConfig(
+            instructions: "hi", voice: "longanqian_v3.1",
+            vadThreshold: 0.7, textOnly: false, tasksEnabled: true)
+        XCTAssertEqual(quality["modalities"] as? [String], ["text", "audio"])
+        XCTAssertEqual(quality["max_history_turns"] as? Int, 20)
+        XCTAssertNotNil(quality["tools"])
+        let saver = RealtimeClient.sessionConfig(
+            instructions: "hi", voice: "longanqian_v3.1",
+            vadThreshold: 0.55, textOnly: true, tasksEnabled: false)
+        XCTAssertEqual(saver["modalities"] as? [String], ["text"])
+        XCTAssertEqual(saver["max_history_turns"] as? Int, 8)
+        XCTAssertNil(saver["tools"])
+    }
+
+    func testMicGate() {
+        var gate = MicGate(sensitivity: .medium)
+        let silence = [Int16](repeating: 0, count: CallPCM.frameSamples)
+        let loud = [Int16](repeating: 16000, count: CallPCM.frameSamples)
+        for _ in 0..<6 {
+            XCTAssertTrue(gate.push(silence).allSatisfy { $0 == 0 })
+        }
+        var heardLoud = false
+        for _ in 0..<8 {
+            if gate.push(loud).contains(where: { $0 != 0 }) {
+                heardLoud = true
+            }
+        }
+        XCTAssertTrue(heardLoud)
+    }
+}
+
+final class CommonSupportTests: XCTestCase {
+    func testReconnectBackoffCurve() {
+        XCTAssertEqual(SocketReconnectPolicy.delaySeconds(attempt: 1), 1)
+        XCTAssertEqual(SocketReconnectPolicy.delaySeconds(attempt: 2), 2)
+        XCTAssertEqual(SocketReconnectPolicy.delaySeconds(attempt: 5), 16)
+        XCTAssertEqual(SocketReconnectPolicy.delaySeconds(attempt: 6), 30)
+        XCTAssertEqual(SocketReconnectPolicy.delaySeconds(attempt: 20), 30)
+    }
+
+    func testChatTimeFormatterBuckets() {
+        let calendar = Calendar.current
+        let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 14, minute: 5))!
+        let today = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 9, minute: 30))!
+        let yesterday = calendar.date(from: DateComponents(year: 2026, month: 6, day: 14, hour: 23, minute: 0))!
+        let thisYear = calendar.date(from: DateComponents(year: 2026, month: 1, day: 2, hour: 8, minute: 0))!
+        let older = calendar.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 8, minute: 0))!
+        XCTAssertEqual(ChatTimeFormatter.string(from: today, now: now), "09:30")
+        XCTAssertEqual(ChatTimeFormatter.string(from: yesterday, now: now), "昨天")
+        XCTAssertEqual(ChatTimeFormatter.string(from: thisYear, now: now), "1月2日")
+        XCTAssertEqual(ChatTimeFormatter.string(from: older, now: now), "2025/12/31")
+    }
+
+    func testJSONDictionaryAccessors() {
+        let dict: [String: Any] = ["name": "x", "flag": true, "nested": ["a": 1]]
+        XCTAssertEqual(dict.jsonString("name"), "x")
+        XCTAssertNil(dict.jsonString("missing"))
+        XCTAssertEqual(dict.jsonBool("flag"), true)
+        XCTAssertNotNil(dict.jsonDict("nested"))
+    }
+}
