@@ -283,7 +283,7 @@ private struct ImageViewerView: View {
     var body: some View {
         ZStack {
             Color.black
-                .opacity(1 - min(dismissDrag / 400, 0.6))
+                .opacity(1.0 - min(dismissDrag / 400, 0.6))
                 .ignoresSafeArea()
 
             Image(uiImage: image)
@@ -320,7 +320,7 @@ private struct ImageViewerView: View {
                 .padding(.horizontal, Theme.spacingL)
                 Spacer()
             }
-            .opacity(1 - min(dismissDrag / 200, 1))
+            .opacity(1.0 - min(dismissDrag / 200, 1.0))
         }
     }
 

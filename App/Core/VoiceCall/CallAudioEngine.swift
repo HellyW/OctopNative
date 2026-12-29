@@ -428,7 +428,7 @@ final class CallAudioEngine {
     private func configureSession() throws {
         let session = AVAudioSession.sharedInstance()
         var options: AVAudioSession.CategoryOptions = [
-            .mixWithOthers, .allowBluetoothHFP,
+            .mixWithOthers, .allowBluetooth,
         ]
         if speaker {
             options.insert(.defaultToSpeaker)
