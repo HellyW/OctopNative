@@ -6,9 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  VERSION: 1.0.${{ github.run_number }}
 
 jobs:
   build:
@@ -45,19 +51,29 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
       - name: Package unsigned IPA
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/OctopNative.app"
           test -d "$APP_PATH"
-          rm -rf Payload OctopNative-unsigned.ipa
+          rm -rf Payload "OctopNative-$VERSION-unsigned.ipa"
           mkdir Payload
           cp -R "$APP_PATH" Payload/
-          zip -r OctopNative-unsigned.ipa Payload
+          zip -r "OctopNative-$VERSION-unsigned.ipa" Payload
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OctopNative-unsigned-ipa
-          path: OctopNative-unsigned.ipa
+          name: OctopNative-${{ env.VERSION }}-unsigned-ipa
+          path: OctopNative-${{ env.VERSION }}-unsigned.ipa
           if-no-files-found: error
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "OctopNative-$VERSION-unsigned.ipa" \
+            --title "OctopNative $VERSION" \
+            --notes "Unsigned IPA, self-sign to install. Commit ${{ github.sha }}"
