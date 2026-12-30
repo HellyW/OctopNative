@@ -50,9 +50,9 @@ struct ConversationsView: View {
                     List(filteredSummaries) { summary in
                         conversationRow(summary)
                             .listRowInsets(EdgeInsets(
-                                top: Theme.spacingS,
+                                top: Theme.spacingM,
                                 leading: Theme.screenMargin,
-                                bottom: Theme.spacingS,
+                                bottom: Theme.spacingM,
                                 trailing: Theme.screenMargin))
                             .listRowSeparatorTint(Theme.borderStrong)
                             .alignmentGuide(.listRowSeparatorLeading) { _ in

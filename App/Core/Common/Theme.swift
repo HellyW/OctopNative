@@ -28,15 +28,15 @@ enum Theme {
     /// Surface on a tinted fill (segmented thumb, raised chip).
     static let surfaceRaised = dynamic(light: 0xFFFFFF, dark: 0x2C2C2E)
     /// Subtle fill: user bubble tint base, active row, code chip
-    /// (fork: black 4% / white 6%).
+    /// (fork: black 4% / white 8%).
     static let overlaySubtle = dynamicAlpha(
-        light: (0, 0, 0, 0.04), dark: (255, 255, 255, 0.06))
+        light: (0, 0, 0, 0.04), dark: (255, 255, 255, 0.08))
     /// Pressed-row highlight, one step stronger.
     static let overlayPressed = dynamicAlpha(
         light: (0, 0, 0, 0.08), dark: (255, 255, 255, 0.12))
-    /// Hairline container edge (fork: black 6% / white 10%).
+    /// Hairline container edge (fork: black 6% / white 12%).
     static let borderSubtle = dynamicAlpha(
-        light: (0, 0, 0, 0.06), dark: (255, 255, 255, 0.10))
+        light: (0, 0, 0, 0.06), dark: (255, 255, 255, 0.12))
     /// Stronger hairline for floating controls (black 8% / white 14%).
     static let borderStrong = dynamicAlpha(
         light: (0, 0, 0, 0.08), dark: (255, 255, 255, 0.14))
@@ -60,8 +60,11 @@ enum Theme {
     /// reserved for status, never decoration.
     static let accent = dynamic(light: 0x111827, dark: 0xF3F4F6)
     /// Soft accent wash behind the user bubble / selected rows.
-    /// With the ink palette this is the neutral overlay itself.
-    static let accentSoft = overlaySubtle
+    /// One step stronger than `overlaySubtle` so a bubble reads as a
+    /// bubble, not a smudge — with the ink palette this is a neutral
+    /// overlay, never a saturated tint.
+    static let accentSoft = dynamicAlpha(
+        light: (0, 0, 0, 0.06), dark: (255, 255, 255, 0.10))
     /// Native control tint (iOS systemBlue): links, checkmarks,
     /// carets — independent of the ink accent, as in the fork.
     static let controlTint = dynamic(light: 0x007AFF, dark: 0x0A84FF)
@@ -102,27 +105,27 @@ enum Theme {
     static let spacingXXXL: CGFloat = 32
     /// Leading/trailing screen margin on compact widths.
     static let screenMargin: CGFloat = 16
-    /// User-bubble insets (fork ChatPieces: 14 × 9).
+    /// User-bubble insets (fork ChatPieces: 14 × 10 — one point
+    /// taller than the fork so the rounder 20 pt corners breathe).
     static let bubblePaddingH: CGFloat = 14
-    static let bubblePaddingV: CGFloat = 9
+    static let bubblePaddingV: CGFloat = 10
 
-    // MARK: - Corner radii (fork ladder, continuous corners)
+    // MARK: - Corner radii (continuous corners, modern chat scale)
 
-    static let radiusChip: CGFloat = 4
-    static let radiusPill: CGFloat = 8
-    static let radiusField: CGFloat = 10
-    static let radiusCard: CGFloat = 10
-    static let radiusInput: CGFloat = 12
-    static let radiusActionCard: CGFloat = 14
-    static let radiusBubble: CGFloat = 18
-    static let radiusBubbleTail: CGFloat = 4
-    static let radiusSheet: CGFloat = 20
-    /// Composer capsule (fork system composer: 26).
-    static let radiusComposer: CGFloat = 26
+    static let radiusChip: CGFloat = 6
+    static let radiusPill: CGFloat = 10
+    static let radiusField: CGFloat = 12
+    static let radiusCard: CGFloat = 14
+    static let radiusInput: CGFloat = 14
+    static let radiusActionCard: CGFloat = 16
+    static let radiusBubble: CGFloat = 20
+    static let radiusSheet: CGFloat = 24
+    /// Composer capsule (fork system composer: 26; one step rounder).
+    static let radiusComposer: CGFloat = 28
     // Legacy scale, mapped onto the ladder.
-    static let radiusS: CGFloat = 8
-    static let radiusM: CGFloat = 12
-    static let radiusL: CGFloat = 18
+    static let radiusS: CGFloat = 10
+    static let radiusM: CGFloat = 14
+    static let radiusL: CGFloat = 20
 
     // MARK: - Layout
 
@@ -131,7 +134,7 @@ enum Theme {
     /// Conversation-row avatar (WeChat density).
     static let avatarRow: CGFloat = 48
     /// Settings leading icon tile.
-    static let iconTile: CGFloat = 30
+    static let iconTile: CGFloat = 34
     /// Extra leading for CJK message text: fork `reading` is body
     /// 17/25 against the system 17/22, i.e. +3 line spacing.
     static let readingLineSpacing: CGFloat = 3
@@ -331,13 +334,14 @@ extension ButtonStyle where Self == SecondaryButtonStyle {
 
 /// Settings-style leading icon: white glyph on a soft ink tile.
 /// Monochrome by design — the fork reserves colour for status.
+/// WeChat/Telegram tile proportions: 34 pt squircle, 10 pt radius.
 struct SettingsIconTile: View {
     var systemImage: String
     var tint: Color = Theme.accent
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.subheadline.weight(.semibold))
+            .font(.callout.weight(.semibold))
             .foregroundStyle(Theme.textInverse)
             .frame(width: Theme.iconTile, height: Theme.iconTile)
             .background(

@@ -35,10 +35,12 @@ struct VoiceCallView: View {
 
     var body: some View {
         ZStack {
+            // Subtle ink wash from the top — a call screen needs depth,
+            // but 35% (the old value) read as a grey band, not depth.
             LinearGradient(
                 colors: [
-                    Theme.accent.opacity(0.35),
-                    Color(.systemBackground),
+                    Theme.accent.opacity(0.12),
+                    Theme.bg,
                 ],
                 startPoint: .top, endPoint: .bottom
             )
@@ -273,7 +275,11 @@ struct VoiceCallView: View {
         .padding(Theme.spacingL)
         .background(
             RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
-                .fill(Theme.overlaySubtle))
+                .fill(.ultraThinMaterial))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+        }
         .contentShape(Rectangle())
         // Swipe up to expand, down to collapse (the button above
         // stays for discoverability and VoiceOver).
@@ -385,7 +391,11 @@ struct VoiceCallView: View {
         .padding(Theme.spacingL)
         .background(
             RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
-                .fill(Theme.overlaySubtle))
+                .fill(.ultraThinMaterial))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+        }
         .animation(
             Theme.standard(reduceMotion: reduceMotion), value: task.status)
     }
@@ -462,6 +472,7 @@ struct VoiceCallView: View {
                     .foregroundStyle(.white)
                     .frame(width: 68, height: 68)
                     .background(Circle().fill(Theme.destructive))
+                    .shadow(color: Theme.shadow, radius: 16, x: 0, y: 6)
             }
             .buttonStyle(.pressable)
             .accessibilityLabel(engine.phase == .ended ? "关闭" : "挂断")
@@ -482,10 +493,19 @@ struct VoiceCallView: View {
                     .foregroundStyle(isOn ? Theme.textInverse : Theme.textPrimary)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 56, height: 56)
-                    .background(
-                        Circle().fill(isOn
-                            ? Theme.accent
-                            : Theme.overlaySubtle))
+                    .background {
+                        if isOn {
+                            Circle().fill(Theme.accent)
+                        } else {
+                            // Same glass as the chat header buttons —
+                            // one material vocabulary across the app.
+                            ZStack {
+                                Circle().fill(.ultraThinMaterial)
+                                Circle().strokeBorder(
+                                    Theme.borderStrong, lineWidth: 1)
+                            }
+                        }
+                    }
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
