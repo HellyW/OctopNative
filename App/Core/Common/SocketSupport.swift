@@ -8,6 +8,18 @@ import Foundation
 enum SocketReconnectPolicy {
     static let heartbeatNanoseconds: UInt64 = 25_000_000_000
     static let maxDelaySeconds: Double = 30
+    /// Half-open watchdog: after this long with no inbound frame on a
+    /// "connected" socket, the link is presumed dead and torn down.
+    /// `send` can succeed into a kernel buffer of a dead peer (NAT
+    /// timeout, silent server drop), so an unanswered ping is the
+    /// only reliable signal. Three heartbeat periods — streaming
+    /// turns refresh `lastInboundAt` constantly, idle threads simply
+    /// reconnect + resync, which is idempotent.
+    static let watchdogSeconds: TimeInterval = 75
+
+    static func isSilent(since lastInbound: Date, now: Date) -> Bool {
+        now.timeIntervalSince(lastInbound) >= watchdogSeconds
+    }
 
     /// Delay before reconnect attempt `attempt` (1-based): 1, 2, 4,
     /// 8, 16, then capped at 30 s — identical to the previous

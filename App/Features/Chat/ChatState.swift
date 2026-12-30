@@ -4,6 +4,19 @@ import Foundation
 /// derived purely from existing server events, history responses and
 /// socket liveness — the server is never asked for new fields.
 
+/// Older servers may only echo text, without a client-generated ID.
+struct PendingUserEcho {
+    let localID: String
+    let text: String
+
+    func matches(content: String, clientID: String?, serverID: String?) -> Bool {
+        if let clientID, !clientID.isEmpty { return clientID == localID }
+        if serverID == localID { return true }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed == content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 /// WebSocket connection phase.
 enum ChatConnectionState: Equatable {
     case disconnected

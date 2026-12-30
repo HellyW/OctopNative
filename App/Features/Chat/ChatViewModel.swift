@@ -115,15 +115,18 @@ final class ChatViewModel: ObservableObject {
     let agent: AgentSummary
     let thread: ThreadSummary
 
-    private weak var session: AppSession?
+    // Capture this login's objects. Old tasks must not look up a replacement
+    // user's token or cache after a suspension point.
+    private weak var api: APIClient?
+    private var cache: CacheStore?
     private var socket: ChatSocket?
     private var frameTask: Task<Void, Never>?
     private var nextOffset = 0
     private var loadedHistoryIDs: Set<String> = []
     private var streamingMessageID: String?
-    private var pendingEchoText: String?
-    /// Local message awaiting its server echo / turn start.
-    private var pendingEchoMessageId: String?
+    private var pendingEcho: PendingUserEcho?
+    /// Accept legacy streams without a start frame until the server confirms idle.
+    private var streamClosed = false
     /// HITL pauses already answered, so a history restore of the
     /// same pending_id can never be answered twice.
     private var answeredHitlIds: Set<String> = []
@@ -166,7 +169,8 @@ final class ChatViewModel: ObservableObject {
 
     /// The session arrives via the environment, after init.
     func attach(session: AppSession) {
-        self.session = session
+        api = session.api
+        cache = session.cache
     }
 
     var canSend: Bool {
@@ -321,7 +325,7 @@ final class ChatViewModel: ObservableObject {
     /// summary so the owner can switch the page to it; nil when there
     /// is no session or the server refused.
     func createThread() async -> ThreadSummary? {
-        guard let api = session?.api else { return nil }
+        guard let api else { return nil }
         do {
             let created = try await api.createThread(agentId: agent.agentId)
             return created.asSummary()
@@ -339,7 +343,7 @@ final class ChatViewModel: ObservableObject {
     /// and the error surfaces through `errorMessage` — the caller
     /// decides whether to fall back to `cachedThreads()`.
     func fetchThreads() async -> [ThreadSummary]? {
-        guard let api = session?.api else { return nil }
+        guard let api else { return nil }
         let path = APIClient.agentPath(agent.agentId) + "/threads"
         do {
             let data = try await api.requestData(
@@ -354,11 +358,11 @@ final class ChatViewModel: ObservableObject {
                     message: "服务器返回了无法识别的数据")
             }
             // Cancelled view task (back-out / sign-out teardown):
-            // skip the write, see fetchHistory.
+            // skip the write, see fetchHistory. The departing actor
+            // rejects the write itself once invalidated.
             if !Task.isCancelled {
-                await CacheStore.shared.save(
-                    key: CacheKey.threads(
-                        scope: cacheScope, agentId: agent.agentId),
+                await cache?.save(
+                    key: CacheKey.threads(agentId: agent.agentId),
                     data: data)
             }
             return threads
@@ -374,8 +378,9 @@ final class ChatViewModel: ObservableObject {
     /// Cached thread list, decoded through the same pipeline. The
     /// drawer shows this instantly while `fetchThreads` refreshes.
     func cachedThreads() async -> [ThreadSummary]? {
-        guard let data = await CacheStore.shared.load(
-            key: CacheKey.threads(scope: cacheScope, agentId: agent.agentId)),
+        guard let cache,
+              let data = await cache.load(
+                key: CacheKey.threads(agentId: agent.agentId)),
             let threads = try? JSONDecoder().decode(
                 [ThreadSummary].self, from: data)
         else { return nil }
@@ -383,9 +388,11 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func connectSocket() {
-        guard let api = session?.api else { return }
-        let socket = ChatSocket(baseURL: api.baseURL, agentId: agent.agentId) { [weak self] in
-            self?.session?.api?.token ?? ""
+        guard let api else { return }
+        // Weak api, not the session: a sign-in that replaces the
+        // client must not leak the new token into this old socket.
+        let socket = ChatSocket(baseURL: api.baseURL, agentId: agent.agentId) { [weak api] in
+            api?.token ?? ""
         }
         self.socket = socket
         socket.onStateChange = { [weak self] state in
@@ -456,7 +463,7 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func markRead() {
-        guard let api = session?.api else { return }
+        guard let api else { return }
         let path = APIClient.threadPath(agentId: agent.agentId, threadId: thread.threadId) + "/read"
         Task { try? await api.sendVoid(method: "POST", path: path) }
     }
@@ -468,7 +475,7 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func fetchHistory(offset: Int) async throws -> HistoryPage {
-        guard let api = session?.api else {
+        guard let api else {
             throw APIError(status: 0, code: "NO_SESSION", message: "未登录")
         }
         // history_loading: the server is still projecting this thread;
@@ -495,9 +502,8 @@ final class ChatViewModel: ObservableObject {
                 // (back-out / sign-out teardown): a dying fetch must
                 // not resurrect data the sign-out just cleared.
                 if offset == 0, !Task.isCancelled {
-                    await CacheStore.shared.save(
+                    await cache?.save(
                         key: CacheKey.historyPage(
-                            scope: cacheScope,
                             agentId: agent.agentId,
                             threadId: thread.threadId),
                         data: data)
@@ -511,22 +517,15 @@ final class ChatViewModel: ObservableObject {
         throw APIError(status: 0, code: "HISTORY_LOADING", message: "历史记录加载超时，请重试。")
     }
 
-    /// Cache namespace for this login (server + account). Isolation
-    /// by key construction; "unknown" only happens without a
-    /// session, where every save site is unreachable anyway.
-    private var cacheScope: String {
-        session?.cacheScope ?? "unknown"
-    }
-
     /// The newest cached page, decoded the same way as the network
     /// response. A contract change makes this nil — the cache is
     /// ignored, never misread.
     private func cachedNewestPage() async -> HistoryPage? {
-        guard let data = await CacheStore.shared.load(
-            key: CacheKey.historyPage(
-                scope: cacheScope,
-                agentId: agent.agentId,
-                threadId: thread.threadId)),
+        guard let cache,
+              let data = await cache.load(
+                key: CacheKey.historyPage(
+                    agentId: agent.agentId,
+                    threadId: thread.threadId)),
             let page = try? JSONDecoder().decode(
                 HistoryPage.self, from: data)
         else { return nil }
@@ -811,7 +810,7 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func upload(pendingId: String) async {
-        guard let api = session?.api,
+        guard let api,
               let pending = pendingAttachments.first(where: { $0.id == pendingId }) else {
             return
         }
@@ -941,8 +940,7 @@ final class ChatViewModel: ObservableObject {
             ))
         }
         sentPayloads[messageId] = (text: text, attachments: attachments)
-        pendingEchoText = text.isEmpty ? nil : text
-        pendingEchoMessageId = messageId
+        pendingEcho = PendingUserEcho(localID: messageId, text: text)
         lastFrameAt = Date()
         isStalled = false
         turnHadError = false
@@ -971,12 +969,11 @@ final class ChatViewModel: ObservableObject {
         finishStreaming()
         isBusy = false
         showTransientMood(.error)
-        pendingEchoText = nil
+        pendingEcho = nil
         if let index = messages.firstIndex(where: { $0.id == messageId }) {
             messages[index].sendFailed = true
             messages[index].sendState = .failed
         }
-        pendingEchoMessageId = nil
     }
 
     /// Resends a failed local user message with its attachments.
@@ -996,7 +993,7 @@ final class ChatViewModel: ObservableObject {
     // MARK: - Model & modes
 
     func loadModelCatalog() async {
-        guard let api = session?.api else { return }
+        guard let api else { return }
         do {
             let models: [ResolvedModel] = try await api.send(
                 method: "GET", path: "/api/providers/resolved"
@@ -1046,7 +1043,7 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func patchThread(fields: [String: JSONValue]) {
-        guard let api = session?.api,
+        guard let api,
               let bodyData = try? JSONEncoder().encode(JSONValue.object(fields)) else {
             return
         }
@@ -1115,7 +1112,7 @@ final class ChatViewModel: ObservableObject {
     /// no live turn server-side: calibrate via turn_status.
     private func sendCancel() {
         socket?.cancel(threadId: thread.threadId)
-        guard let api = session?.api else { return }
+        guard let api else { return }
         let path = APIClient.threadPath(
             agentId: agent.agentId, threadId: thread.threadId) + "/cancel"
         let threadId = thread.threadId
@@ -1185,7 +1182,7 @@ final class ChatViewModel: ObservableObject {
     // MARK: - HITL
 
     func answerHitl(decisions: [HitlDecision]) async {
-        guard let hitl = pendingHitl, let api = session?.api, !isAnsweringHitl else { return }
+        guard let hitl = pendingHitl, let api, !isAnsweringHitl else { return }
         isAnsweringHitl = true
         defer { isAnsweringHitl = false }
         // The pause is resolved server-side once streaming starts; the
@@ -1320,11 +1317,11 @@ final class ChatViewModel: ObservableObject {
         }
         switch frame {
         case .token(let content, let threadId):
-            guard isForThisThread(threadId) else { return }
+            guard isForThisThread(threadId), !streamClosed else { return }
             markBusyFromServer()
             bufferStream(text: content)
         case .reasoning(let content, let threadId):
-            guard isForThisThread(threadId) else { return }
+            guard isForThisThread(threadId), !streamClosed else { return }
             markBusyFromServer()
             bufferStream(reasoning: content)
         case .toolCallChunk(let name, let args, let index, let displayName, let threadId):
@@ -1377,22 +1374,47 @@ final class ChatViewModel: ObservableObject {
             pendingHitl = request
             markBusyFromServer()
             finishStreaming()
-        case .user(let content, let threadId):
+        case .user(let content, let threadId, let clientPendingId, let messageId):
             guard isForThisThread(threadId) else { return }
-            if let pendingEchoText, pendingEchoText == content {
-                self.pendingEchoText = nil
-                markPendingEchoSent()
+            // Echo of this device's pending send: an explicit
+            // client_pending_id wins; only then may a normalised
+            // text match stand in (older servers send no ids).
+            if let echo = pendingEcho,
+               echo.matches(
+                    content: content,
+                    clientID: clientPendingId,
+                    serverID: messageId) {
+                pendingEcho = nil
+                // Adopt the server's message id so a later history
+                // page carrying the same row cannot duplicate us.
+                if let messageId, !messageId.isEmpty,
+                   let index = messages.firstIndex(where: { $0.id == echo.localID }) {
+                    if messages.contains(where: { $0.id == messageId }) {
+                        messages.remove(at: index)
+                    } else {
+                        messages[index].id = messageId
+                    }
+                }
+                markPendingEchoSent(echoId: echo.localID)
+                return
+            }
+            // Another device's message (or a resend of one): the
+            // server id keeps duplicate frames and history one row.
+            if let messageId, !messageId.isEmpty,
+               messages.contains(where: { $0.id == messageId }) {
                 return
             }
             if !content.isEmpty {
                 messages.append(DisplayMessage(
-                    id: "echo-" + UUID().uuidString, role: "user", text: content,
+                    id: messageId ?? ("echo-" + UUID().uuidString),
+                    role: "user", text: content,
                     reasoning: "", tools: [], attachments: [],
                     isStreaming: false, errorText: nil
                 ))
             }
         case .turnStarted(_, let threadId), .turnResumed(let threadId):
             guard isForThisThread(threadId) else { return }
+            streamClosed = false
             markPendingEchoSent()
             turnHadError = false
             clearTransientMood()
@@ -1415,8 +1437,8 @@ final class ChatViewModel: ObservableObject {
                     showTransientMood(turnHadError ? .error : .done)
                 }
             }
-            pendingEchoText = nil
-            pendingEchoMessageId = nil
+            pendingEcho = nil
+            streamClosed = true
             markRead()
             // The stored prompt+answer now exist; refresh the newest page
             // unless the user paged deep into history.
@@ -1426,12 +1448,15 @@ final class ChatViewModel: ObservableObject {
         case .turnStatus(let active, let threadId):
             guard isForThisThread(threadId) else { return }
             if active {
+                streamClosed = false
                 markBusyFromServer()
                 ensureStreamingMessage()
             } else if pendingHitl == nil {
                 confirmIdleFromServer()
                 finishStreaming()
                 isBusy = false
+                streamClosed = true
+                pendingEcho = nil
             }
         case .error(let message, _, let threadId):
             guard isForThisThread(threadId) else { return }
@@ -1459,10 +1484,15 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    /// The turn started: the bubble is on the wire, but the echo
+    /// match window stays open until the echo frame or turn end.
     private func markPendingEchoSent() {
-        guard let pendingEchoMessageId else { return }
-        self.pendingEchoMessageId = nil
-        if let index = messages.firstIndex(where: { $0.id == pendingEchoMessageId }) {
+        guard let echo = pendingEcho else { return }
+        markPendingEchoSent(echoId: echo.localID)
+    }
+
+    private func markPendingEchoSent(echoId: String) {
+        if let index = messages.firstIndex(where: { $0.id == echoId }) {
             messages[index].sendState = .sent
         }
     }

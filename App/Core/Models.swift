@@ -761,7 +761,7 @@ enum ServerFrame: Equatable, Sendable {
     case turnEnded(failed: Bool, hitlPaused: Bool, threadId: String?)
     case threadTitle(title: String, threadId: String?)
     case attachment(kind: String, url: String?, filename: String?, mimeType: String?, path: String?, threadId: String?)
-    case user(content: String, threadId: String?)
+    case user(content: String, threadId: String?, clientPendingId: String? = nil, messageId: String? = nil)
     case turnStatus(active: Bool, threadId: String?)
     case dashboardPush(agentId: String?, threadId: String?, text: String, agentName: String?)
     case deviceToolCall(callId: String, name: String, threadId: String?)
@@ -831,7 +831,14 @@ enum ServerFrame: Equatable, Sendable {
                 threadId: threadId
             )
         case "user":
-            return .user(content: extractText(dict["content"]), threadId: threadId)
+            // client_pending_id/message_id are optional: older servers
+            // echo bare content only, so both decode to nil.
+            return .user(
+                content: extractText(dict["content"]),
+                threadId: threadId,
+                clientPendingId: dict.jsonString("client_pending_id"),
+                messageId: dict.jsonString("message_id")
+            )
         case "turn_status":
             return .turnStatus(active: dict.jsonBool("active") ?? false, threadId: threadId)
         case "dashboard_push":

@@ -31,6 +31,8 @@ final class SessionSocket: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     private var intentionalClose = false
     private var reconnectAttempt = 0
+    /// Half-open watchdog clock, refreshed by the receive loop.
+    private var lastInboundAt = Date()
 
     init(baseURL: URL, tokenProvider: @escaping @MainActor () -> String) {
         self.baseURL = baseURL
@@ -68,6 +70,7 @@ final class SessionSocket: ObservableObject {
         let socket = URLSession.shared.webSocketTask(with: url)
         task = socket
         socket.resume()
+        lastInboundAt = Date()
         startPing()
         receiveLoop(on: socket)
     }
@@ -79,26 +82,44 @@ final class SessionSocket: ObservableObject {
                 try? await Task.sleep(nanoseconds: SocketReconnectPolicy.heartbeatNanoseconds)
                 guard let self, !Task.isCancelled else { return }
                 self.sendPing()
+                // Half-open watchdog (see SocketReconnectPolicy):
+                // writes into a dead peer's kernel buffer succeed,
+                // so silence is the only signal — tear down and
+                // reconnect.
+                if SocketReconnectPolicy.isSilent(
+                    since: self.lastInboundAt, now: Date()) {
+                    self.teardownBroken()
+                }
             }
         }
     }
 
-    private func sendPing() {
-        guard let task,
-              let data = try? JSONSerialization.data(withJSONObject: ["type": "ping"]),
-              let text = String(data: data, encoding: .utf8) else {
-            return
-        }
-        task.send(.string(text)) { _ in }
-    }
-
-    private func sendJSON(_ object: [String: Any]) {
+    /// One send path for every outbound frame. An asynchronous send
+    /// failure (dead socket that has not surfaced a receive error)
+    /// tears the socket down and reconnects instead of dropping the
+    /// frame silently; a stale socket's late callback is ignored by
+    /// the identity guard.
+    private func send(_ object: [String: Any]) {
         guard let task,
               let data = try? JSONSerialization.data(withJSONObject: object),
               let text = String(data: data, encoding: .utf8) else {
             return
         }
-        task.send(.string(text)) { _ in }
+        task.send(.string(text)) { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard let self, self.task === task else { return }
+                self.teardownBroken()
+            }
+        }
+    }
+
+    private func sendPing() {
+        send(["type": "ping"])
+    }
+
+    private func sendJSON(_ object: [String: Any]) {
+        send(object)
     }
 
     /// Open the probe: register the harmless confirmation-gated
@@ -126,6 +147,7 @@ final class SessionSocket: ObservableObject {
                 guard let self else { return }
                 switch result {
                 case .success(let message):
+                    self.lastInboundAt = Date()
                     self.reconnectAttempt = 0
                     self.isConnected = true
                     if self.probeActive, !self.probeRegistered {
@@ -163,16 +185,22 @@ final class SessionSocket: ObservableObject {
                     }
                 case .failure:
                     if self.task === socket {
-                        self.isConnected = false
-                        self.probeRegistered = false
-                        self.task = nil
-                        self.pingTask?.cancel()
-                        self.pingTask = nil
-                        self.scheduleReconnect()
+                        self.teardownBroken()
                     }
                 }
             }
         }
+    }
+
+    /// One teardown for receive failure and watchdog trips.
+    private func teardownBroken() {
+        isConnected = false
+        probeRegistered = false
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        pingTask?.cancel()
+        pingTask = nil
+        scheduleReconnect()
     }
 
     private func scheduleReconnect() {

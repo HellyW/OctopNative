@@ -24,6 +24,9 @@ final class ChatSocket {
     private var intentionalClose = false
     private var reconnectAttempt = 0
     private var subscribedThreadId: String?
+    /// Last inbound frame, refreshed by the receive loop; the
+    /// heartbeat watchdog compares it against the wall clock.
+    private var lastInboundAt = Date()
     private(set) var isConnected = false
     private(set) var state: ChatConnectionState = .disconnected
     /// Notified on every connection phase change (main actor).
@@ -87,6 +90,7 @@ final class ChatSocket {
         let socket = URLSession.shared.webSocketTask(with: url)
         task = socket
         socket.resume()
+        lastInboundAt = Date()
         // Not connected yet: the handshake may still be refused
         // (often as a codeless close). The first received frame —
         // normally the turn_status reply to subscribe — proves it.
@@ -104,8 +108,33 @@ final class ChatSocket {
                 try? await Task.sleep(nanoseconds: SocketReconnectPolicy.heartbeatNanoseconds)
                 guard let self, !Task.isCancelled else { return }
                 self.sendJSON(["type": "ping"])
+                // Half-open watchdog: `send` can succeed into the
+                // kernel buffer of a dead peer (NAT dropped the
+                // mapping, the server vanished), and the receive
+                // loop then never hears anything again. If no frame
+                // has arrived within the watchdog window, tear the
+                // socket down and reconnect instead of pretending.
+                if SocketReconnectPolicy.isSilent(
+                    since: self.lastInboundAt, now: Date()) {
+                    self.teardownBroken(self.task)
+                }
             }
         }
+    }
+
+    /// One shared teardown for every "this socket is dead" path
+    /// (receive failure, send failure, watchdog): cancels the task,
+    /// stops the heartbeat and schedules the backoff reconnect.
+    private func teardownBroken(_ socket: URLSessionWebSocketTask?) {
+        guard task == nil || task === socket else { return }
+        socket?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        pingTask?.cancel()
+        pingTask = nil
+        if !intentionalClose {
+            setState(.reconnecting)
+        }
+        scheduleReconnect()
     }
 
     private func receiveLoop(on socket: URLSessionWebSocketTask) {
@@ -114,6 +143,7 @@ final class ChatSocket {
                 guard let self else { return }
                 switch result {
                 case .success(let message):
+                    self.lastInboundAt = Date()
                     self.reconnectAttempt = 0
                     if self.state != .connected {
                         let wasReconnect = self.hasConnectedOnce
@@ -138,13 +168,7 @@ final class ChatSocket {
                     }
                 case .failure:
                     if self.task === socket {
-                        self.task = nil
-                        self.pingTask?.cancel()
-                        self.pingTask = nil
-                        if !self.intentionalClose {
-                            self.setState(.reconnecting)
-                        }
-                        self.scheduleReconnect()
+                        self.teardownBroken(socket)
                     }
                 }
             }
@@ -182,13 +206,7 @@ final class ChatSocket {
             guard error != nil else { return }
             Task { @MainActor in
                 guard let self, self.task === task else { return }
-                self.task = nil
-                self.pingTask?.cancel()
-                self.pingTask = nil
-                if !self.intentionalClose {
-                    self.setState(.reconnecting)
-                }
-                self.scheduleReconnect()
+                self.teardownBroken(task)
             }
         }
         return true
