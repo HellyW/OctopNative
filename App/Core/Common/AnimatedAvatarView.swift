@@ -162,38 +162,31 @@ private final class PlayerLayerView: UIView {
     }
 }
 
-/// Status pill under the avatar: dot (pulsing while active) + phase
-/// text, truncating instead of squeezing the side buttons.
-struct ChatStatusCapsule: View {
+/// Live status line under the expert name in the navigation bar:
+/// coloured dot + plain-language phase. Truncates instead of
+/// squeezing the action buttons.
+struct ChatStatusLine: View {
     var mood: AvatarMood
-    var expertName: String
+    var statusText: String
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulsing = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Circle()
                 .fill(dotColor)
                 .frame(width: 6, height: 6)
                 .opacity(mood.isActive && pulsing && !reduceMotion ? 0.35 : 1)
-            Text("\(expertName) · \(mood.capsuleText)")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(Theme.textPrimary)
+            Text(statusText)
+                .font(.caption2)
+                .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .padding(.horizontal, Theme.spacingM)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
-        }
-        .shadow(color: Theme.shadowSoft, radius: 16, x: 0, y: 4)
         .onAppear { restartPulse() }
         .onChange(of: mood) { _, _ in restartPulse() }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(expertName)，\(mood.capsuleText)")
+        .accessibilityHidden(true)
     }
 
     private var dotColor: Color {
@@ -211,5 +204,37 @@ struct ChatStatusCapsule: View {
         withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
             pulsing = true
         }
+    }
+}
+
+/// Navigation-bar identity: small animated avatar + expert name + the
+/// live status line, one row aligned with the back button and the
+/// trailing action buttons (modern nav-bar placement instead of a tall
+/// centred hero block).
+struct ChatIdentityTitle: View {
+    var mood: AvatarMood
+    var statusText: String
+    var expertName: String
+    var imageURL: URL?
+
+    var body: some View {
+        HStack(spacing: Theme.spacingS) {
+            AnimatedAvatarView(
+                mood: mood,
+                fallbackName: expertName,
+                fallbackImageURL: imageURL,
+                size: 32
+            )
+            VStack(alignment: .leading, spacing: 0) {
+                Text(expertName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                ChatStatusLine(mood: mood, statusText: statusText)
+            }
+        }
+        .frame(maxWidth: 240)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(expertName)，\(statusText)")
     }
 }

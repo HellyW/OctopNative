@@ -355,6 +355,14 @@ final class APIClient {
         return data
     }
 
+    /// `POST /api/agents/{id}/threads` — one new empty thread. Shared by
+    /// the thread list, the drawer and the long-press new-chat action.
+    func createThread(agentId: String) async throws -> CreatedThread {
+        try await send(
+            method: "POST", path: APIClient.agentPath(agentId) + "/threads"
+        )
+    }
+
     /// Media preview path for a workspace file (pictures/video/audio).
     static func mediaPreviewPath(agentId: String, workspacePath: String, mediaType: String?) -> String {
         var items = [URLQueryItem(name: "source", value: workspacePath)]

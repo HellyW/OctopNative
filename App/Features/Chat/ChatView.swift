@@ -44,13 +44,35 @@ private struct ChatContentView: View {
     @State private var showingFileImporter = false
     @State private var showingOptions = false
     @State private var showingCall = false
-    @State private var showingThreads = false
     @State private var showingDetail = false
+    /// Thread drawer (left swipe pulls it in from the right).
+    @State private var isDrawerOpen = false
+    @State private var drawerThreads: [ThreadSummary] = []
+    @State private var isDrawerLoading = false
+    @State private var isCreatingThread = false
     /// Smart scroll: follow new content only near the bottom.
     @State private var isNearBottom = true
     @State private var hasNewBelow = false
     @State private var firstMessageId: String?
     @State private var lastMessageId: String?
+    @State private var scrollProxy: ScrollViewProxy?
+    /// Two-stage pull-to-refresh at the bottom of the list.
+    @State private var pullPhase: PullRefreshPhase = .idle
+    @State private var pullProgress: CGFloat = 0
+    /// Brief notice after a cancelled pull ("已取消").
+    @State private var pullNotice: String?
+    /// One shared simultaneous drag analysis: left swipe opens the
+    /// drawer, long hold (≈1.3 s, <10 pt travel) starts the new-chat
+    /// ring, pull-down dismisses the keyboard, pull-up at the bottom
+    /// arms the two-stage refresh.
+    @State private var dragBegan = false
+    @State private var dragStart = CGPoint.zero
+    @State private var dragMaxTravel: CGFloat = 0
+    @State private var dragStartDate = Date.distantPast
+    @State private var holdActive = false
+    @State private var holdStartDate = Date.distantPast
+    @State private var holdTriggered = false
+    @FocusState private var composerFocused: Bool
 
     init(
         agent: AgentSummary,
@@ -90,16 +112,20 @@ private struct ChatContentView: View {
             if viewModel.connectionState == .reconnecting
                 || viewModel.connectionState == .failed {
                 connectionBanner
+                    .padding(.horizontal, Theme.spacingM)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if viewModel.cancelUnconfirmed {
                 cancelUnconfirmedBanner
+                    .padding(.horizontal, Theme.spacingM)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if viewModel.forceUnlocked {
                 forceUnlockedBanner
+                    .padding(.horizontal, Theme.spacingM)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if viewModel.isStalled && viewModel.isBusy {
                 stalledBanner
+                    .padding(.horizontal, Theme.spacingM)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !viewModel.pendingAttachments.isEmpty {
@@ -119,11 +145,94 @@ private struct ChatContentView: View {
             value: viewModel.pendingAttachments.isEmpty
         )
         .background(Theme.bg)
+        // New-chat hold ring: centred while the finger stays put,
+        // completes at `ChatGestures.holdDuration`, cancels on release.
+        .overlay {
+            if holdActive {
+                TimelineView(.animation(minimumInterval: 0.05)) { context in
+                    NewChatHoldRing(
+                        progress: min(
+                            1,
+                            max(
+                                0,
+                                context.date.timeIntervalSince(holdStartDate)
+                                    / ChatGestures.holdDuration
+                            )
+                        )
+                    )
+                }
+            }
+        }
+        // Thread drawer rides above everything, pulled in by a left
+        // swipe on the list; hit testing stays off while closed so
+        // chat interaction is untouched.
+        .overlay(alignment: .trailing) {
+            ThreadDrawer(
+                agent: agent,
+                currentThreadId: thread.threadId,
+                isPresented: isDrawerOpen,
+                threads: drawerThreads,
+                isLoading: isDrawerLoading,
+                isCreating: isCreatingThread,
+                onSelect: { selectThread($0) },
+                onCreate: { createNewChat() },
+                onClose: { closeDrawer() }
+            )
+            .allowsHitTesting(isDrawerOpen)
+        }
+        .task(id: isDrawerOpen) {
+            guard isDrawerOpen else { return }
+            await loadDrawerThreads()
+        }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            identityHeader
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                ChatIdentityTitle(
+                    mood: viewModel.avatarMood,
+                    statusText: viewModel.statusText,
+                    expertName: agent.name,
+                    imageURL: agent.iconURL.flatMap {
+                        session.api?.absoluteURL(serverRelativePath: $0)
+                    }
+                )
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    Haptics.selection()
+                    dictation.stop()
+                    ttsPlayer.stop()
+                    showingCall = true
+                } label: {
+                    Image(systemName: "phone.fill")
+                }
+                .accessibilityLabel("语音通话")
+                Menu {
+                    Button {
+                        Haptics.selection()
+                        openDrawer()
+                    } label: {
+                        Label("历史对话", systemImage: "clock.arrow.circlepath")
+                    }
+                    Button {
+                        Haptics.selection()
+                        showingDetail = true
+                    } label: {
+                        Label("专家详情", systemImage: "person.crop.circle")
+                    }
+                    Button {
+                        Haptics.selection()
+                        showingOptions = true
+                    } label: {
+                        Label("模型与模式", systemImage: "slider.horizontal.3")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityLabel("更多")
+            }
         }
         .task {
             viewModel.attach(session: session)
@@ -182,12 +291,6 @@ private struct ChatContentView: View {
         }
         .sheet(isPresented: $showingOptions) {
             ChatOptionsView(viewModel: viewModel)
-        }
-        .sheet(isPresented: $showingThreads) {
-            ThreadListView(agent: agent, currentThreadId: thread.threadId) { selected in
-                onSelectThread(selected)
-            }
-            .environmentObject(session)
         }
         .sheet(isPresented: $showingDetail) {
             NavigationStack {
@@ -253,108 +356,6 @@ private struct ChatContentView: View {
         )
     }
 
-    /// Claude-style identity header: animated avatar + status capsule
-    /// centred between two equal slots (the left slot is empty — the
-    /// system back button sits in the transparent bar above it, which
-    /// is what keeps the edge-swipe pop gesture alive; the right slot
-    /// holds the glass call / more buttons). Messages scroll under
-    /// the material gradient, which extends up behind the bar.
-    private var identityHeader: some View {
-        // Identity is centred in a ZStack so a long capsule truncates
-        // at 240 pt instead of being squeezed between the side slots;
-        // the buttons layer sits above it on the right, the left slot
-        // stays empty under the system back button.
-        ZStack(alignment: .top) {
-            VStack(spacing: Theme.spacingXS) {
-                AnimatedAvatarView(
-                    mood: viewModel.avatarMood,
-                    fallbackName: agent.name,
-                    fallbackImageURL: agent.iconURL.flatMap {
-                        session.api?.absoluteURL(serverRelativePath: $0)
-                    },
-                    size: 54
-                )
-                ChatStatusCapsule(
-                    mood: viewModel.avatarMood,
-                    expertName: agent.name
-                )
-                .frame(maxWidth: 240)
-            }
-            .allowsHitTesting(false)
-            HStack(spacing: Theme.spacingS) {
-                Spacer()
-                Button {
-                    Haptics.selection()
-                    dictation.stop()
-                    ttsPlayer.stop()
-                    showingCall = true
-                } label: {
-                    glassIcon("phone.fill")
-                }
-                .buttonStyle(.pressable)
-                .accessibilityLabel("语音通话")
-                Menu {
-                    Button {
-                        Haptics.selection()
-                        showingThreads = true
-                    } label: {
-                        Label("历史对话", systemImage: "clock.arrow.circlepath")
-                    }
-                    Button {
-                        Haptics.selection()
-                        showingDetail = true
-                    } label: {
-                        Label("专家详情", systemImage: "person.crop.circle")
-                    }
-                    Button {
-                        Haptics.selection()
-                        showingOptions = true
-                    } label: {
-                        Label("模型与模式", systemImage: "slider.horizontal.3")
-                    }
-                } label: {
-                    glassIcon("ellipsis")
-                }
-                .accessibilityLabel("更多")
-            }
-            // Centre the 44 pt buttons on the 54 pt avatar.
-            .padding(.top, 5)
-        }
-        .padding(.horizontal, Theme.spacingL)
-        .padding(.vertical, Theme.spacingS)
-        .background {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .mask {
-                    LinearGradient(
-                        colors: [.black, .black.opacity(0.85), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-                .ignoresSafeArea(.container, edges: .top)
-                .allowsHitTesting(false)
-        }
-        .animation(
-            Theme.standard(reduceMotion: reduceMotion),
-            value: viewModel.avatarMood
-        )
-    }
-
-    private func glassIcon(_ systemName: String) -> some View {
-        Image(systemName: systemName)
-            .font(.body.weight(.semibold))
-            .foregroundStyle(.primary)
-            .frame(
-                width: Theme.minTouchTarget,
-                height: Theme.minTouchTarget
-            )
-            .background(.ultraThinMaterial, in: Circle())
-            .hairlineRing()
-            .shadow(color: Theme.shadowSoft, radius: 12, x: 0, y: 3)
-            .contentShape(Circle())
-    }
-
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -377,7 +378,10 @@ private struct ChatContentView: View {
                         )
                         .contentShape(Rectangle())
                     }
-                    if viewModel.messages.isEmpty && !viewModel.isLoadingHistory {
+                    if viewModel.messages.isEmpty && viewModel.isLoadingHistory {
+                        LoadingStateView(text: "正在加载对话…")
+                            .padding(.top, 40)
+                    } else if viewModel.messages.isEmpty {
                         EmptyStateView(
                             title: "开始对话",
                             systemImage: "bubble.left.and.bubble.right",
@@ -387,11 +391,16 @@ private struct ChatContentView: View {
                         )
                         .padding(.top, 40)
                     }
-                    ForEach(viewModel.messages) { message in
+                    ForEach(
+                        Array(viewModel.messages.enumerated()),
+                        id: \.element.id
+                    ) { index, message in
                         MessageRow(
                             message: message,
                             agentId: agent.agentId,
                             agentName: agent.name,
+                            showAgentName: index == 0
+                                || viewModel.messages[index - 1].isUser,
                             isSpeaking: ttsPlayer.isSpeaking
                                 && ttsPlayer.speakingMessageId == message.id,
                             onResend: { viewModel.resend(messageId: message.id) },
@@ -426,7 +435,28 @@ private struct ChatContentView: View {
                     value: viewModel.messages.count
                 )
             }
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.immediately)
+            .simultaneousGesture(pageDrag)
+            .overlay(alignment: .bottom) {
+                if pullPhase != .idle || pullNotice != nil {
+                    PullIndicator(
+                        isBusy: pullPhase == .refreshing,
+                        title: pullNotice
+                            ?? (pullPhase == .refreshing
+                                ? "正在同步历史…"
+                                : pullPhase == .armed
+                                    ? "松开立即刷新"
+                                    : "继续上拉确认刷新，松开取消"),
+                        progress: pullProgress
+                    )
+                    .padding(.bottom, Theme.spacingS)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                }
+            }
+            .animation(
+                Theme.quick(reduceMotion: reduceMotion),
+                value: pullPhase
+            )
             .overlay(alignment: .bottomTrailing) {
                 if !isNearBottom {
                     Button {
@@ -499,6 +529,7 @@ private struct ChatContentView: View {
                 }
             }
             .onAppear {
+                scrollProxy = proxy
                 scrollToBottom(proxy)
             }
         }
@@ -514,11 +545,18 @@ private struct ChatContentView: View {
             Text("连接已断开，正在重连…正在执行的任务不会取消")
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
-            Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, Theme.spacingM)
         .padding(.vertical, Theme.spacingS)
-        .background(Theme.warningBackground)
+        .background(
+            Theme.warningBackground,
+            in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+        }
     }
 
     /// Stop pressed, server never confirmed (15 s ladder done):
@@ -571,27 +609,43 @@ private struct ChatContentView: View {
         }
     }
 
+    /// Floating rounded card: icon + message on top, actions in a
+    /// row below — long Chinese guidance wraps instead of squeezing
+    /// buttons into the trailing edge.
     private func bannerShell<Actions: View>(
         icon: String,
         text: String,
         @ViewBuilder actions: () -> Actions
     ) -> some View {
-        HStack(alignment: .top, spacing: Theme.spacingS) {
-            Image(systemName: icon)
-                .foregroundStyle(Theme.warning)
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(Theme.textPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: Theme.spacingXS) {
-                actions()
+        VStack(alignment: .leading, spacing: Theme.spacingS) {
+            HStack(alignment: .top, spacing: Theme.spacingS) {
+                Image(systemName: icon)
+                    .foregroundStyle(Theme.warning)
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // Buttons in a row at regular sizes, a column when
+            // accessibility text sizes would overflow the width.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.spacingL) {
+                    actions()
+                }
+                VStack(alignment: .leading, spacing: Theme.spacingXS) {
+                    actions()
+                }
             }
         }
         .padding(.horizontal, Theme.spacingM)
         .padding(.vertical, Theme.spacingS)
-        .background(Theme.warningBackground)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.borderSubtle).frame(height: 1)
+        .background(
+            Theme.warningBackground,
+            in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
     }
 
@@ -607,6 +661,242 @@ private struct ChatContentView: View {
         withAnimation(Theme.quick(reduceMotion: reduceMotion)) {
             proxy.scrollTo("bottom-anchor", anchor: .bottom)
         }
+    }
+
+    // MARK: - Gestures (drawer / hold-to-create / pull refresh)
+
+    /// One simultaneous drag gesture shared by four behaviours:
+    /// left swipe opens the thread drawer, a still long hold runs
+    /// the new-chat ring, pull-down dismisses the keyboard, and a
+    /// two-stage pull-up at the bottom syncs history.
+    private var pageDrag: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if !dragBegan {
+                    dragBegan = true
+                    dragStart = value.startLocation
+                    dragStartDate = Date()
+                    dragMaxTravel = 0
+                    holdTriggered = false
+                }
+                let travel = abs(value.translation.width)
+                    + abs(value.translation.height)
+                dragMaxTravel = max(dragMaxTravel, travel)
+                guard !isDrawerOpen else { return }
+                let held = Date().timeIntervalSince(dragStartDate)
+                // New-chat hold: arms after `ringDelay` (kept past the
+                // context menu's own trigger time, so a message press
+                // opens its menu and cancels this drag before any ring
+                // appears); any real travel cancels.
+                if dragMaxTravel < ChatGestures.holdMaxTravel,
+                   held >= ChatGestures.ringDelay {
+                    if !holdActive, !holdTriggered {
+                        holdActive = true
+                        holdStartDate = dragStartDate
+                            .addingTimeInterval(ChatGestures.ringDelay)
+                        Haptics.light()
+                    }
+                    // Fire at completion, not at release: a still
+                    // finger may produce no further change events.
+                    if holdActive, !holdTriggered,
+                       held >= ChatGestures.ringDelay + ChatGestures.holdDuration {
+                        holdTriggered = true
+                        holdActive = false
+                        Haptics.success()
+                        createNewChat()
+                        return
+                    }
+                } else if holdActive {
+                    holdActive = false
+                }
+                // Two-stage pull refresh: vertical pull up near the
+                // bottom; horizontal drags never arm it. The progress
+                // ring completes exactly at the arm threshold.
+                guard value.translation.height < 0,
+                      abs(value.translation.width) < 20,
+                      isNearBottom else { return }
+                pullProgress = min(
+                    1, -value.translation.height / ChatGestures.pullArm)
+                pullPhase = -value.translation.height
+                    >= ChatGestures.pullArm ? .armed : .hinting
+            }
+            .onEnded { value in
+                defer { resetDrag() }
+                guard !isDrawerOpen else { return }
+                // Fallback for a perfectly still finger that produced
+                // no more change events after the ring completed.
+                let held = Date().timeIntervalSince(dragStartDate)
+                if holdActive, !holdTriggered,
+                   held >= ChatGestures.ringDelay + ChatGestures.holdDuration {
+                    holdTriggered = true
+                    holdActive = false
+                    Haptics.success()
+                    createNewChat()
+                    return
+                }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // Left swipe opens the drawer; keep clear of the
+                // system edge-pop zone on the leading edge.
+                if dx < -ChatGestures.drawerOpenX,
+                   abs(dx) > abs(dy) * ChatGestures.drawerDominance,
+                   dragStart.x > ChatGestures.edgeGuardX {
+                    Haptics.selection()
+                    openDrawer()
+                    return
+                }
+                // Pull-down with the keyboard up: dismiss and follow
+                // the conversation to the bottom.
+                if dy > ChatGestures.keyboardDismissY, composerFocused {
+                    composerFocused = false
+                    if let scrollProxy { scrollToBottom(scrollProxy) }
+                    return
+                }
+                // Armed promised "松开立即刷新": any release in the
+                // armed state commits. Dragging back below the arm
+                // threshold returns to hinting, which cancels.
+                if pullPhase == .armed {
+                    refreshHistory()
+                    return
+                }
+                if pullPhase == .hinting {
+                    showPullNotice("已取消刷新")
+                }
+            }
+    }
+
+    private func resetDrag() {
+        dragBegan = false
+        holdActive = false
+        pullProgress = 0
+        if pullPhase != .refreshing { pullPhase = .idle }
+    }
+
+    private func showPullNotice(_ text: String) {
+        pullNotice = text
+        Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if pullNotice == text { pullNotice = nil }
+        }
+    }
+
+    private func refreshHistory() {
+        guard pullPhase != .refreshing else { return }
+        pullPhase = .refreshing
+        pullProgress = 1
+        Task {
+            await viewModel.syncHistory()
+            pullPhase = .idle
+            pullProgress = 0
+            if isNearBottom, let scrollProxy { scrollToBottom(scrollProxy) }
+        }
+    }
+
+    // MARK: - Thread drawer & new chat
+
+    private func openDrawer() {
+        isDrawerOpen = true
+    }
+
+    private func closeDrawer() {
+        isDrawerOpen = false
+    }
+
+    private func selectThread(_ selected: ThreadSummary) {
+        isDrawerOpen = false
+        onSelectThread(selected)
+    }
+
+    private func loadDrawerThreads() async {
+        isDrawerLoading = true
+        defer { isDrawerLoading = false }
+        // fetchThreads already reported a failure through the
+        // view model's error alert; the list just falls back to
+        // empty so the drawer stays usable.
+        drawerThreads = await viewModel.fetchThreads() ?? []
+    }
+
+    /// One fresh empty thread, then switch. Failure surfaces through
+    /// the view model's error alert.
+    private func createNewChat() {
+        guard !isCreatingThread else { return }
+        isCreatingThread = true
+        Task {
+            defer { isCreatingThread = false }
+            if let created = await viewModel.createThread() {
+                selectThread(created)
+            }
+        }
+    }
+
+    // MARK: - Composer quick actions
+
+    /// Shown only on an empty draft: one tap fills the draft and
+    /// focuses the field. "新对话" creates a fresh thread directly.
+    private var quickActionsBar: some View {
+        Group {
+            if draft.isEmpty && viewModel.pendingAttachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Theme.spacingS) {
+                        Button {
+                            createNewChat()
+                        } label: {
+                            quickChip(
+                                "新对话",
+                                systemImage: "plus.circle.fill",
+                                primary: true
+                            )
+                        }
+                        .buttonStyle(.pressable)
+                        .disabled(isCreatingThread)
+                        ForEach(ComposerQuickAction.allCases, id: \.self) { action in
+                            Button {
+                                Haptics.selection()
+                                applyQuickAction(action)
+                            } label: {
+                                quickChip(
+                                    action.title,
+                                    systemImage: action.systemImage,
+                                    primary: false
+                                )
+                            }
+                            .buttonStyle(.pressable)
+                        }
+                    }
+                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.vertical, Theme.spacingXS)
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func quickChip(
+        _ title: String,
+        systemImage: String,
+        primary: Bool
+    ) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(primary ? Theme.textInverse : Theme.textSecondary)
+            .padding(.horizontal, Theme.spacingM)
+            .padding(.vertical, 6)
+            .background(primary ? Theme.accent : Theme.overlaySubtle, in: Capsule())
+            .overlay {
+                if !primary {
+                    Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
+                }
+            }
+            .frame(minHeight: 32)
+            .contentShape(Capsule())
+    }
+
+    private func applyQuickAction(_ action: ComposerQuickAction) {
+        // The filled text is just a draft — the user edits and sends
+        // it through the ordinary `user_turn`; no server contract
+        // changes.
+        draft = action.draftText
+        composerFocused = true
     }
 
     private var pendingAttachmentStrip: some View {
@@ -717,6 +1007,7 @@ private struct ChatContentView: View {
     /// never hide the only way to stop a running turn.
     private var composer: some View {
         VStack(spacing: Theme.spacingS) {
+            quickActionsBar
             HStack(spacing: Theme.spacingS) {
                 Button {
                     showingOptions = true
@@ -766,6 +1057,7 @@ private struct ChatContentView: View {
                 .accessibilityLabel("添加附件")
 
                 TextField("发消息", text: $draft, axis: .vertical)
+                    .focused($composerFocused)
                     .lineLimit(1...5)
                     .font(.body)
                     .padding(.vertical, 10)
@@ -1093,6 +1385,11 @@ private struct MessageRow: View {
     var message: DisplayMessage
     var agentId: String
     var agentName: String = ""
+    /// Group header rule: the expert's name shows above its first
+    /// reply of a run (or when the previous row was the user's), not
+    /// above every message — a full transcript with a name caption on
+    /// each bubble reads as clutter, not context.
+    var showAgentName: Bool = true
     var isSpeaking: Bool
     var onResend: () -> Void
     var onCancelQueued: () -> Void
@@ -1180,9 +1477,11 @@ private struct MessageRow: View {
             }
             VStack(alignment: .trailing, spacing: Theme.spacingS) {
                 if !message.text.isEmpty {
-                    // Fork bubble: soft accent wash (ink palette =
-                    // neutral overlay), ink text, 18 pt corners
-                    // with a 4 pt tail, 14x9 insets, reading leading.
+                    // User bubble: uniform 20 pt continuous corners, soft
+                    // accent wash, ink text, 14×10 insets, reading leading.
+                    // No bubble tail — a small corner "pointing" at the
+                    // sender is the dated look; modern chat (Kimi /
+                    // ChatGPT / WeChat 8.x) rounds every corner.
                     Text(message.text)
                         .font(.body)
                         .lineSpacing(Theme.readingLineSpacing)
@@ -1191,11 +1490,8 @@ private struct MessageRow: View {
                         .padding(.vertical, Theme.bubblePaddingV)
                         .background(
                             Theme.accentSoft,
-                            in: UnevenRoundedRectangle(
-                                topLeadingRadius: Theme.radiusBubble,
-                                bottomLeadingRadius: Theme.radiusBubble,
-                                bottomTrailingRadius: Theme.radiusBubbleTail,
-                                topTrailingRadius: Theme.radiusBubble,
+                            in: RoundedRectangle(
+                                cornerRadius: Theme.radiusBubble,
                                 style: .continuous
                             )
                         )
@@ -1228,7 +1524,7 @@ private struct MessageRow: View {
 
     private var assistantBody: some View {
         VStack(alignment: .leading, spacing: Theme.spacingS) {
-            if !agentName.isEmpty {
+            if showAgentName, !agentName.isEmpty {
                 Text(agentName)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(Theme.textTertiary)
@@ -1330,19 +1626,30 @@ private struct ToolCallRow: View {
         } label: {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: tool.isFinished ? "checkmark.circle" : "wrench.and.screwdriver")
+                    .font(.subheadline)
                     .foregroundStyle(
                         tool.isError ? Theme.destructive : Theme.textSecondary
                     )
                 Text(tool.name)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textSecondary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
+                Spacer(minLength: Theme.spacingS)
                 Text(tool.isFinished
                      ? (tool.isError ? "失败" : "完成")
                      : "执行中")
-                    .font(.caption2)
+                    .font(.caption2.weight(.medium))
                     .foregroundStyle(
-                        tool.isError ? Theme.destructive : Theme.textSecondary
+                        tool.isError
+                            ? Theme.destructive : Theme.textSecondary
+                    )
+                    .padding(.horizontal, Theme.spacingS)
+                    .padding(.vertical, Theme.spacingXS)
+                    .background(
+                        tool.isError
+                            ? Theme.destructiveSoft
+                            : Theme.overlaySubtle,
+                        in: Capsule()
                     )
                 if !tool.isFinished {
                     ProgressView()
@@ -1358,5 +1665,75 @@ private struct ToolCallRow: View {
             Theme.standard(reduceMotion: reduceMotion),
             value: isExpanded
         )
+    }
+}
+
+/// Two-stage bottom pull-refresh states: hinting (pulling, below the
+/// arm threshold), armed (past it — release commits), refreshing.
+private enum PullRefreshPhase: Equatable {
+    case idle
+    case hinting
+    case armed
+    case refreshing
+}
+
+/// Gesture thresholds for the chat page (points / seconds). One
+/// shared simultaneous drag drives the drawer, the hold ring and the
+/// pull refresh, so every threshold lives here.
+private enum ChatGestures {
+    /// Delay before the new-chat ring appears. Kept past the context
+    /// menu's own trigger time: opening a message menu cancels this
+    /// drag first, so a message long-press never flashes the ring.
+    static let ringDelay: TimeInterval = 0.6
+    /// Ring duration once visible; release earlier cancels.
+    static let holdDuration: TimeInterval = 1.3
+    /// Total travel the finger may drift before the hold cancels.
+    static let holdMaxTravel: CGFloat = 10
+    /// Horizontal travel that opens the thread drawer.
+    static let drawerOpenX: CGFloat = 56
+    /// The drag must be this much more horizontal than vertical.
+    static let drawerDominance: CGFloat = 1.3
+    /// Skip drags starting in the system edge-pop zone.
+    static let edgeGuardX: CGFloat = 24
+    /// Pull-down travel that dismisses the keyboard and follows to
+    /// the bottom.
+    static let keyboardDismissY: CGFloat = 32
+    /// Pull-up travel that arms the refresh — releasing while armed
+    /// commits immediately; dragging back below the threshold
+    /// cancels.
+    static let pullArm: CGFloat = 48
+}
+
+/// Bottom-centred capsule for the pull-refresh flow: progress ring
+/// while dragging, spinner while syncing.
+private struct PullIndicator: View {
+    var isBusy: Bool
+    var title: String
+    var progress: CGFloat
+
+    var body: some View {
+        HStack(spacing: Theme.spacingS) {
+            if isBusy {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Circle()
+                    .trim(from: 0, to: max(0.08, progress))
+                    .stroke(Theme.accent, lineWidth: 2)
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 14, height: 14)
+            }
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, Theme.spacingM)
+        .padding(.vertical, Theme.spacingS)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
+        }
+        .shadow(color: Theme.shadowSoft, radius: 12, x: 0, y: 3)
     }
 }

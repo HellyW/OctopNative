@@ -220,6 +220,57 @@ final class ChatViewModel: ObservableObject {
         return transientMood ?? .idle
     }
 
+    /// One line of plain language under the expert name in the
+    /// navigation bar. Base priority follows `avatarMood` (HITL >
+    /// reconnect > busy > transient) so the dot never contradicts
+    /// the words; the cancelling / local-unlock / stall lines have
+    /// no mood of their own and simply read over the busy or idle
+    /// dot, adding context the dot cannot encode.
+    var statusText: String {
+        if pendingHitl != nil {
+            return "等待你的确认"
+        }
+        if socket != nil && !isSocketConnected {
+            return "连接中断，重连中"
+        }
+        if isCancelling {
+            return "正在停止…"
+        }
+        if isBusy {
+            if let streaming = messages.last(where: { $0.isStreaming }),
+               let tool = streaming.tools.last(where: { $0.resultText == nil }) {
+                return "正在执行 \(tool.name)"
+            }
+            let streaming = messages.last(where: { $0.isStreaming })
+            let hasContent = streaming.map {
+                !$0.text.isEmpty || !$0.reasoning.isEmpty
+            } ?? false
+            if queuedCount > 0 {
+                return hasContent
+                    ? "回复中 · 排队 \(queuedCount) 条"
+                    : "思考中 · 排队 \(queuedCount) 条"
+            }
+            return hasContent ? "正在回复…" : "思考中…"
+        }
+        if forceUnlocked {
+            return queuedCount > 0
+                ? "已本地解锁 · 排队 \(queuedCount) 条暂停"
+                : "已本地解锁"
+        }
+        if isStalled {
+            return "长时间无响应"
+        }
+        switch transientMood {
+        case .done:
+            return "已完成"
+        case .error:
+            return "出错了"
+        default:
+            break
+        }
+        return "空闲"
+    }
+
     private func showTransientMood(_ mood: AvatarMood) {
         transientMoodTask?.cancel()
         transientMood = mood
@@ -264,6 +315,44 @@ final class ChatViewModel: ObservableObject {
         socket?.disconnect()
         socket = nil
         didStart = false
+    }
+
+    /// Creates a fresh thread for this expert. Returns the new thread's
+    /// summary so the owner can switch the page to it; nil when there
+    /// is no session or the server refused.
+    func createThread() async -> ThreadSummary? {
+        guard let api = session?.api else { return nil }
+        do {
+            let created = try await api.createThread(agentId: agent.agentId)
+            return created.asSummary()
+        } catch let error as APIError {
+            errorMessage = error.displayMessage
+            return nil
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Latest threads of this expert, for the thread switcher. Returns
+    /// nil and surfaces the failure through `errorMessage` (the
+    /// caller falls back to an empty list), so a network drop can
+    /// never masquerade as "这个专家没有历史对话".
+    func fetchThreads() async -> [ThreadSummary]? {
+        guard let api = session?.api else { return nil }
+        let path = APIClient.agentPath(agent.agentId) + "/threads"
+        do {
+            return try await api.send(
+                method: "GET", path: path,
+                query: [URLQueryItem(name: "limit", value: "50")]
+            )
+        } catch let error as APIError {
+            errorMessage = error.displayMessage
+            return nil
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
     }
 
     private func connectSocket() {
@@ -323,8 +412,13 @@ final class ChatViewModel: ObservableObject {
     /// Foreground return: re-subscribe for a fresh turn_status and,
     /// when idle, refresh history. Safe to call repeatedly.
     func resync() {
+        Task { await syncHistory() }
+    }
+
+    /// Explicit async sync entry point for pull-to-refresh or user actions.
+    func syncHistory() async {
         socket?.subscribe(threadId: thread.threadId)
-        Task { await loadHistory() }
+        await loadHistory()
     }
 
     /// Watchdog banner action: turn_status + history sync. Never
