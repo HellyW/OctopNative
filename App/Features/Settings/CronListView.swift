@@ -164,7 +164,7 @@ struct CronListView: View {
             }
             .buttonStyle(.pressable)
             .accessibilityLabel("立即运行 \(job.displayName)")
-            Toggle("", isOn: enabledBinding(job).tint(Theme.switchOn))
+            Toggle("", isOn: enabledBinding(job)).tint(Theme.switchOn)
                 .labelsHidden()
         }
         .padding(.vertical, Theme.spacingXS)
