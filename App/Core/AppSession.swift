@@ -46,6 +46,16 @@ final class AppSession: ObservableObject {
         KeychainStore.load(.username) ?? ""
     }
 
+    /// Cache namespace per server + account. Cache keys embed this,
+    /// so one account's cached conversations can never surface under
+    /// another login — isolation holds by construction, even if a
+    /// write racing a sign-out lands after the store was cleared.
+    var cacheScope: String {
+        let host = baseURL?.host ?? "unknown"
+        let account = user?.username ?? "unknown"
+        return host + "|" + account
+    }
+
     init() {
         Task { await restore() }
     }
@@ -262,7 +272,11 @@ final class AppSession: ObservableObject {
         KeychainStore.delete(.cachedUser)
         api = nil
         // Cached conversations are this user's data; they never
-        // outlive the sign-out.
+        // outlive the sign-out. Writers racing this clear are
+        // doubly safe: view-teardown cancels their tasks (every save
+        // site checks Task.isCancelled) and the keys embed
+        // cacheScope, so even a surviving write can only land in the
+        // departing account's own namespace.
         Task { await CacheStore.shared.removeAll() }
         user = nil
         // baseURL / username stay in the Keychain to prefill the form.

@@ -353,8 +353,14 @@ final class ChatViewModel: ObservableObject {
                     status: 0, code: "DECODE",
                     message: "服务器返回了无法识别的数据")
             }
-            await CacheStore.shared.save(
-                key: CacheKey.threads(agentId: agent.agentId), data: data)
+            // Cancelled view task (back-out / sign-out teardown):
+            // skip the write, see fetchHistory.
+            if !Task.isCancelled {
+                await CacheStore.shared.save(
+                    key: CacheKey.threads(
+                        scope: cacheScope, agentId: agent.agentId),
+                    data: data)
+            }
             return threads
         } catch let error as APIError {
             errorMessage = error.displayMessage
@@ -369,7 +375,7 @@ final class ChatViewModel: ObservableObject {
     /// drawer shows this instantly while `fetchThreads` refreshes.
     func cachedThreads() async -> [ThreadSummary]? {
         guard let data = await CacheStore.shared.load(
-            key: CacheKey.threads(agentId: agent.agentId)),
+            key: CacheKey.threads(scope: cacheScope, agentId: agent.agentId)),
             let threads = try? JSONDecoder().decode(
                 [ThreadSummary].self, from: data)
         else { return nil }
@@ -485,10 +491,15 @@ final class ChatViewModel: ObservableObject {
                     message: "服务器返回了无法识别的数据")
             }
             if !page.historyLoading {
-                if offset == 0 {
+                // Skip the write when the view's task was cancelled
+                // (back-out / sign-out teardown): a dying fetch must
+                // not resurrect data the sign-out just cleared.
+                if offset == 0, !Task.isCancelled {
                     await CacheStore.shared.save(
                         key: CacheKey.historyPage(
-                            agentId: agent.agentId, threadId: thread.threadId),
+                            scope: cacheScope,
+                            agentId: agent.agentId,
+                            threadId: thread.threadId),
                         data: data)
                 }
                 return page
@@ -500,13 +511,22 @@ final class ChatViewModel: ObservableObject {
         throw APIError(status: 0, code: "HISTORY_LOADING", message: "历史记录加载超时，请重试。")
     }
 
+    /// Cache namespace for this login (server + account). Isolation
+    /// by key construction; "unknown" only happens without a
+    /// session, where every save site is unreachable anyway.
+    private var cacheScope: String {
+        session?.cacheScope ?? "unknown"
+    }
+
     /// The newest cached page, decoded the same way as the network
     /// response. A contract change makes this nil — the cache is
     /// ignored, never misread.
     private func cachedNewestPage() async -> HistoryPage? {
         guard let data = await CacheStore.shared.load(
             key: CacheKey.historyPage(
-                agentId: agent.agentId, threadId: thread.threadId)),
+                scope: cacheScope,
+                agentId: agent.agentId,
+                threadId: thread.threadId)),
             let page = try? JSONDecoder().decode(
                 HistoryPage.self, from: data)
         else { return nil }
@@ -518,8 +538,10 @@ final class ChatViewModel: ObservableObject {
         // let the network refresh below replace it. Later refreshes
         // (turn end, reconnect, foreground) already have messages and
         // skip this.
+        var usedCache = false
         if messages.isEmpty, let cached = await cachedNewestPage() {
             applyNewestPage(cached, fromCache: true)
+            usedCache = true
         }
         isLoadingHistory = true
         defer { isLoadingHistory = false }
@@ -528,9 +550,21 @@ final class ChatViewModel: ObservableObject {
             applyNewestPage(page)
         } catch let error as APIError {
             errorMessage = error.displayMessage
+            dropStalePagination(usedCache: usedCache)
         } catch {
             errorMessage = error.localizedDescription
+            dropStalePagination(usedCache: usedCache)
         }
+    }
+
+    /// The live refresh failed while cached messages are on screen:
+    /// the cached pagination state (offsets counted against a
+    /// possibly-grown thread) cannot be trusted, so the pager hides
+    /// instead of fetching from a stale offset that could skip rows.
+    /// A later successful refresh restores real pagination.
+    private func dropStalePagination(usedCache: Bool) {
+        guard usedCache else { return }
+        hasMoreHistory = false
     }
 
     private func applyNewestPage(_ page: HistoryPage, fromCache: Bool = false) {

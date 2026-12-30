@@ -207,7 +207,8 @@ struct ConversationsView: View {
         // Cache-first: the last successful list renders instantly,
         // the network refresh below replaces it. Offline the cached
         // rows keep the home screen informative.
-        await loadFromCache()
+        let scope = session.cacheScope
+        await loadFromCache(scope: scope)
         guard let api = session.api else { return }
         isLoading = summaries.isEmpty
         defer { isLoading = false }
@@ -223,10 +224,12 @@ struct ConversationsView: View {
                     status: 0, code: "DECODE",
                     message: "服务器返回了无法识别的数据")
             }
-            await CacheStore.shared.save(
-                key: CacheKey.agentsMine, data: data)
+            if !Task.isCancelled {
+                await CacheStore.shared.save(
+                    key: CacheKey.agentsMine(scope: scope), data: data)
+            }
             summaries = Self.sorted(
-                await Self.summaries(agents: agents, api: api))
+                await Self.summaries(agents: agents, api: api, scope: scope))
             errorMessage = nil
         } catch let error as APIError {
             if error.isUnauthorized || error.isUserDisabled {
@@ -243,14 +246,15 @@ struct ConversationsView: View {
     /// come from their own caches (`api == nil` skips every network
     /// call), so the home screen never sits on a spinner over a
     /// slow network.
-    private func loadFromCache() async {
+    private func loadFromCache(scope: String) async {
         guard summaries.isEmpty,
-              let data = await CacheStore.shared.load(key: CacheKey.agentsMine),
+              let data = await CacheStore.shared.load(
+                key: CacheKey.agentsMine(scope: scope)),
               let agents = try? JSONDecoder().decode(
                 [AgentSummary].self, from: data)
         else { return }
         summaries = Self.sorted(
-            await Self.summaries(agents: agents, api: nil))
+            await Self.summaries(agents: agents, api: nil, scope: scope))
     }
 
     private static func sorted(
@@ -270,13 +274,13 @@ struct ConversationsView: View {
     /// renders entirely from caches (offline home screen).
     @MainActor
     private static func summaries(
-        agents: [AgentSummary], api: APIClient?
+        agents: [AgentSummary], api: APIClient?, scope: String
     ) async -> [ConversationSummary] {
         var built: [ConversationSummary] = []
         await withTaskGroup(of: ConversationSummary.self) { group in
             for agent in agents {
                 group.addTask { @MainActor in
-                    await summarize(agent: agent, api: api)
+                    await summarize(agent: agent, api: api, scope: scope)
                 }
             }
             for await summary in group {
@@ -288,9 +292,10 @@ struct ConversationsView: View {
 
     @MainActor
     private static func summarize(
-        agent: AgentSummary, api: APIClient?
+        agent: AgentSummary, api: APIClient?, scope: String
     ) async -> ConversationSummary {
-        let threads = await fetchThreads(agent: agent, api: api)
+        let threads = await fetchThreads(
+            agent: agent, api: api, scope: scope)
         let latest = threads.max {
             ($0.lastActive ?? .distantPast) < ($1.lastActive ?? .distantPast)
         }
@@ -302,7 +307,7 @@ struct ConversationsView: View {
         var preview = ""
         if let latest, latest.hasMessages {
             preview = await lastMessagePreview(
-                agent: agent, thread: latest, api: api)
+                agent: agent, thread: latest, api: api, scope: scope)
         }
         if preview.isEmpty {
             preview = latest?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -330,7 +335,7 @@ struct ConversationsView: View {
     /// degrading to bare rows on a slow network.
     @MainActor
     private static func fetchThreads(
-        agent: AgentSummary, api: APIClient?
+        agent: AgentSummary, api: APIClient?, scope: String
     ) async -> [ThreadSummary] {
         if let api {
             do {
@@ -342,9 +347,14 @@ struct ConversationsView: View {
                 if let threads = try? JSONDecoder().decode(
                     [ThreadSummary].self, from: data)
                 {
-                    await CacheStore.shared.save(
-                        key: CacheKey.threads(agentId: agent.agentId),
-                        data: data)
+                    // Cancelled group child (sign-out teardown): skip
+                    // the write, see ChatViewModel.fetchHistory.
+                    if !Task.isCancelled {
+                        await CacheStore.shared.save(
+                            key: CacheKey.threads(
+                                scope: scope, agentId: agent.agentId),
+                            data: data)
+                    }
                     return threads
                 }
             } catch {
@@ -352,7 +362,7 @@ struct ConversationsView: View {
             }
         }
         if let data = await CacheStore.shared.load(
-            key: CacheKey.threads(agentId: agent.agentId)),
+            key: CacheKey.threads(scope: scope, agentId: agent.agentId)),
            let cached = try? JSONDecoder().decode(
             [ThreadSummary].self, from: data)
         {
@@ -367,13 +377,14 @@ struct ConversationsView: View {
     /// preview when the network is unavailable.
     @MainActor
     private static func lastMessagePreview(
-        agent: AgentSummary, thread: ThreadSummary, api: APIClient?
+        agent: AgentSummary, thread: ThreadSummary,
+        api: APIClient?, scope: String
     ) async -> String {
         let path = APIClient.threadPath(
             agentId: agent.agentId, threadId: thread.threadId
         ) + "/history"
         let key = CacheKey.preview(
-            agentId: agent.agentId, threadId: thread.threadId)
+            scope: scope, agentId: agent.agentId, threadId: thread.threadId)
         if let api {
             do {
                 let data = try await api.requestData(
@@ -386,7 +397,11 @@ struct ConversationsView: View {
                 if let page = try? JSONDecoder().decode(
                     HistoryPage.self, from: data)
                 {
-                    await CacheStore.shared.save(key: key, data: data)
+                    // Cancelled group child (sign-out teardown): skip
+                    // the write, see ChatViewModel.fetchHistory.
+                    if !Task.isCancelled {
+                        await CacheStore.shared.save(key: key, data: data)
+                    }
                     return newestText(page)
                 }
             } catch {

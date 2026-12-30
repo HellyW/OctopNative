@@ -4,25 +4,33 @@ import SQLite3
 /// Key builders for every cached payload. One place so writers and
 /// readers can never disagree about scope — a key change plus
 /// `removePrefix` is the whole migration story.
+///
+/// Every key embeds `scope` (server host + account name, see
+/// `AppSession.cacheScope`): cached conversations are isolated per
+/// login **by construction**, so even a write that races a sign-out
+/// can never surface under another account. A key change plus
+/// `removePrefix` is the whole migration story.
 enum CacheKey {
     /// Newest history page of one thread — raw server JSON bytes.
-    static func historyPage(agentId: String, threadId: String) -> String {
-        "v1.history." + agentId + "." + threadId
+    static func historyPage(scope: String, agentId: String, threadId: String) -> String {
+        "v1.history." + scope + "." + agentId + "." + threadId
     }
 
     /// One expert's thread list — raw server JSON bytes.
-    static func threads(agentId: String) -> String {
-        "v1.threads." + agentId
+    static func threads(scope: String, agentId: String) -> String {
+        "v1.threads." + scope + "." + agentId
     }
 
     /// Small (limit 5) history page used for the conversation-row
     /// preview — raw server JSON bytes.
-    static func preview(agentId: String, threadId: String) -> String {
-        "v1.preview." + agentId + "." + threadId
+    static func preview(scope: String, agentId: String, threadId: String) -> String {
+        "v1.preview." + scope + "." + agentId + "." + threadId
     }
 
     /// `/api/agents?scope=mine` — raw server JSON bytes.
-    static let agentsMine = "v1.agents.mine"
+    static func agentsMine(scope: String) -> String {
+        "v1.agents.mine." + scope
+    }
 }
 
 /// Local cache over the system SQLite3 library (no third-party
@@ -95,10 +103,15 @@ actor CacheStore {
         else { return nil }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, key, -1, SQLITE_TRANSIENT)
+        // sqlite3_column_blob returns NULL for a zero-length blob —
+        // check the column type so an empty payload is a hit, not a
+        // cache miss.
         guard sqlite3_step(statement) == SQLITE_ROW,
-              let blob = sqlite3_column_blob(statement, 0)
+              sqlite3_column_type(statement, 0) == SQLITE_BLOB
         else { return nil }
         let count = Int(sqlite3_column_bytes(statement, 0))
+        guard count > 0, let blob = sqlite3_column_blob(statement, 0)
+        else { return Data() }
         return Data(bytes: blob, count: count)
     }
 

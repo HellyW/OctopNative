@@ -98,15 +98,47 @@ final class CacheStoreTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
+    func testZeroLengthPayloadRoundtrip() async {
+        let store = makeStore()
+        // sqlite3_column_blob returns NULL for an empty blob; the
+        // store must still report it as a hit (Data()).
+        await store.save(key: "k", data: Data())
+        let loaded = await store.load("k")
+        XCTAssertEqual(loaded, Data())
+    }
+
     func testCacheKeyBuildersAreStableAndPrefixed() {
+        // Scope isolates caches per server + account; see
+        // AppSession.cacheScope.
         XCTAssertEqual(
-            CacheKey.historyPage(agentId: "octo", threadId: "t1"),
-            "v1.history.octo.t1")
+            CacheKey.historyPage(
+                scope: "nas.local|alice", agentId: "octo", threadId: "t1"),
+            "v1.history.nas.local|alice.octo.t1")
         XCTAssertEqual(
-            CacheKey.threads(agentId: "octo"), "v1.threads.octo")
+            CacheKey.threads(scope: "nas.local|alice", agentId: "octo"),
+            "v1.threads.nas.local|alice.octo")
         XCTAssertEqual(
-            CacheKey.preview(agentId: "octo", threadId: "t1"),
-            "v1.preview.octo.t1")
-        XCTAssertEqual(CacheKey.agentsMine, "v1.agents.mine")
+            CacheKey.preview(
+                scope: "nas.local|alice", agentId: "octo", threadId: "t1"),
+            "v1.preview.nas.local|alice.octo.t1")
+        XCTAssertEqual(
+            CacheKey.agentsMine(scope: "nas.local|alice"),
+            "v1.agents.mine.nas.local|alice")
+    }
+
+    /// Two accounts on the same server must never share cache
+    /// entries: the scope in the key isolates them by construction.
+    func testScopeIsolatesAccounts() async {
+        let store = makeStore()
+        let aliceThreads = Data("[{\"thread_id\":\"a1\"}]".utf8)
+        await store.save(
+            key: CacheKey.threads(scope: "nas.local|alice", agentId: "octo"),
+            data: aliceThreads)
+        let bobSees = await store.load(
+            key: CacheKey.threads(scope: "nas.local|bob", agentId: "octo"))
+        XCTAssertNil(bobSees)
+        let aliceSees = await store.load(
+            key: CacheKey.threads(scope: "nas.local|alice", agentId: "octo"))
+        XCTAssertEqual(aliceSees, aliceThreads)
     }
 }

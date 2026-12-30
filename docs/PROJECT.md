@@ -157,7 +157,8 @@ VoiceCallEngine (每通电话一个)
 
 - **系统 SQLite3**（`import SQLite3` + libsqlite3.tbd，零第三方依赖）：actor 串行化，表 `cache(key TEXT PRIMARY KEY, payload BLOB, updated_at REAL)` WITHOUT ROWID，WAL + busy_timeout 2s；DB 在 Application Support/OctopCache.sqlite3（测试注入临时路径）。
 - **存服务端原始 JSON bytes 而非解码后模型**：读缓存走与网络完全相同的 JSONDecoder 管线，服务端契约变化时缓存只解码失败被忽略（`try?` 全兜底），绝不被误读。
-- 键规范（`CacheKey`，全部 v1. 前缀，改格式即 removePrefix 迁移）：`history.{agent}.{thread}`=最新一页历史（limit 50）；`threads.{agent}`=专家线程列表；`preview.{agent}.{thread}`=会话行预览页（limit 5）；`agents.mine`。
+- **键带账号作用域**（`CacheKey.*` 全部首参 `scope` = `AppSession.cacheScope` = host+username）：缓存按服务器+账号从构造上隔离——即使登出清空与在途写缓存竞争漏了一条，也只落在离场账号自己的命名空间，新账号永远读不到。全部键 `v1.` 前缀，改格式即 removePrefix 迁移。条目：`history.{scope}.{agent}.{thread}`=最新一页历史（limit 50）；`threads.{scope}.{agent}`；`preview.{scope}.{agent}.{thread}`=行预览页（limit 5）；`agents.mine.{scope}`。
+- **写守卫**：所有 save 前查 `Task.isCancelled`（视图 .task 取消→登出拆视图→在途请求的写被丢弃）；零长度 BLOB 按命中返回 `Data()`（sqlite3_column_blob 对空 blob 返回 NULL，用列类型区分 miss）。
 - **失败安全**：DB 打不开（路径无效等）自动降级为进程内字典，缓存故障绝不影响主流程。
 - API：save/load/remove/removePrefix（LIKE 通配符转义）/removeAll/totalBytes。
 - 消费方：ChatViewModel（历史页冷开秒显 + fetchThreads 缓存）、ChatView 抽屉（cachedThreads 预填）、ConversationsView（agents/threads/preview 三级缓存回退，离线渲染整页列表）、SettingsView（本地缓存行显示体积+清除）、AppSession（登出清空）。
@@ -210,7 +211,7 @@ ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中
 - 新会话入口三处：抽屉"新建对话"、快捷 chip、长按环——统一 `viewModel.createThread()`（POST threads）→ `selectThread` 切换。
 - `.id(thread.threadId)` 切线程整页重建（草稿从 UserDefaults 恢复）；`.toolbar(.hidden, for: .tabBar)` push 后藏 TabBar。
 - 智能滚动：isNearBottom/hasNewBelow + 回到底部按钮；草稿 onChange 即存；scenePhase active → resync（内部走 syncHistory）；dictation.transcript 变化按 DictationLogic.joinDraft 并入草稿；空消息且加载中 → LoadingStateView。
-- **历史缓存**：fetchHistory 走 requestData 拿原始字节，最新一页成功即写 CacheStore；loadHistory 冷开（messages 为空）先渲染缓存页（turnActive/HITL 强制忽略——只有实时响应可置忙/挂确认），网络成功后照常合并覆盖；解码失败即静默忽略。抽屉打开时 cachedThreads 先填列表再刷新。
+- **历史缓存**：fetchHistory 走 requestData 拿原始字节，最新一页成功即写 CacheStore（Task 已取消则跳过）；loadHistory 冷开（messages 为空）先渲染缓存页（turnActive/HITL 强制忽略——只有实时响应可置忙/挂确认），网络成功后照常合并覆盖；**网络失败且屏幕上是缓存内容时，缓存的分页状态不可信（线程可能已增长使偏移漂移）→ 隐藏"查看更早"**，下次成功刷新恢复。解码失败即静默忽略。抽屉打开时 cachedThreads 先填列表再刷新。
 - Markdown 块级渲染（MarkdownText.swift）：自研行解析器 → heading/paragraph/list/quote/table/code/rule 六块；块内 inline 用 `AttributedString(markdown:)`；代码块有复制按钮；**流式不完整降级**：未闭合围栏渲染为代码卡、残缺表格保持段落。
 
 ### 5.4 附件（AttachmentView，385 行）
