@@ -34,6 +34,7 @@ private struct ChatContentView: View {
     @EnvironmentObject private var session: AppSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel: ChatViewModel
     @StateObject private var dictation = SpeechDictation()
     @StateObject private var ttsPlayer = TTSPlayer()
@@ -95,6 +96,7 @@ private struct ChatContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            customHeader
             messageList
             if let hitl = viewModel.pendingHitl {
                 HitlCardView(
@@ -103,7 +105,7 @@ private struct ChatContentView: View {
                 ) { decisions in
                     Task { await viewModel.answerHitl(decisions: decisions) }
                 }
-                .padding(.horizontal, Theme.spacingM)
+                .padding(.horizontal, Theme.spacingL)
                 .padding(.bottom, Theme.spacingS)
                 .transition(
                     .move(edge: .bottom).combined(with: .opacity)
@@ -112,20 +114,20 @@ private struct ChatContentView: View {
             if viewModel.connectionState == .reconnecting
                 || viewModel.connectionState == .failed {
                 connectionBanner
-                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.horizontal, Theme.spacingL)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if viewModel.cancelUnconfirmed {
                 cancelUnconfirmedBanner
-                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.horizontal, Theme.spacingL)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if viewModel.forceUnlocked {
                 forceUnlockedBanner
-                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.horizontal, Theme.spacingL)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if viewModel.isStalled && viewModel.isBusy {
                 stalledBanner
-                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.horizontal, Theme.spacingL)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !viewModel.pendingAttachments.isEmpty {
@@ -186,54 +188,8 @@ private struct ChatContentView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                ChatIdentityTitle(
-                    mood: viewModel.avatarMood,
-                    statusText: viewModel.statusText,
-                    expertName: agent.name,
-                    imageURL: agent.iconURL.flatMap {
-                        session.api?.absoluteURL(serverRelativePath: $0)
-                    }
-                )
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    Haptics.selection()
-                    dictation.stop()
-                    ttsPlayer.stop()
-                    showingCall = true
-                } label: {
-                    Image(systemName: "phone.fill")
-                }
-                .accessibilityLabel("语音通话")
-                Menu {
-                    Button {
-                        Haptics.selection()
-                        openDrawer()
-                    } label: {
-                        Label("历史对话", systemImage: "clock.arrow.circlepath")
-                    }
-                    Button {
-                        Haptics.selection()
-                        showingDetail = true
-                    } label: {
-                        Label("专家详情", systemImage: "person.crop.circle")
-                    }
-                    Button {
-                        Haptics.selection()
-                        showingOptions = true
-                    } label: {
-                        Label("模型与模式", systemImage: "slider.horizontal.3")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .accessibilityLabel("更多")
-            }
-        }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
         .task {
             viewModel.attach(session: session)
             draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
@@ -324,6 +280,102 @@ private struct ChatContentView: View {
         }
     }
 
+    /// Muse-style custom header, replacing the system navigation bar:
+    /// back chevron on the left, the live identity centred above the
+    /// status capsule, phone on the right. The identity itself is the
+    /// menu entry — history, expert detail and model/mode stay
+    /// reachable without a fourth button on the bar.
+    private var customHeader: some View {
+        ZStack {
+            // Centre identity: avatar on top, status line under it;
+            // tapping it opens the secondary actions menu.
+            Menu {
+                Button {
+                    Haptics.selection()
+                    openDrawer()
+                } label: {
+                    Label("历史对话", systemImage: "clock.arrow.circlepath")
+                }
+                Button {
+                    Haptics.selection()
+                    showingDetail = true
+                } label: {
+                    Label("专家详情", systemImage: "person.crop.circle")
+                }
+                Button {
+                    Haptics.selection()
+                    showingOptions = true
+                } label: {
+                    Label("模型与模式", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                VStack(spacing: 2) {
+                    AnimatedAvatarView(
+                        mood: viewModel.avatarMood,
+                        fallbackName: agent.name,
+                        fallbackImageURL: agent.iconURL.flatMap {
+                            session.api?.absoluteURL(serverRelativePath: $0)
+                        },
+                        size: Theme.headerAvatar
+                    )
+                    ChatStatusLine(
+                        mood: viewModel.avatarMood,
+                        statusText: viewModel.statusText
+                    )
+                }
+                .frame(maxWidth: Theme.headerIdentityMaxWidth)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(agent.name)，\(viewModel.statusText)。更多操作")
+
+            HStack(alignment: .bottom) {
+                Button {
+                    Haptics.selection()
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(
+                            width: Theme.minTouchTarget,
+                            height: Theme.minTouchTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("返回")
+
+                Spacer()
+
+                Button {
+                    Haptics.selection()
+                    dictation.stop()
+                    ttsPlayer.stop()
+                    showingCall = true
+                } label: {
+                    Image(systemName: "phone.fill")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(
+                            width: Theme.minTouchTarget,
+                            height: Theme.minTouchTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("语音通话")
+            }
+        }
+        .padding(.horizontal, Theme.spacingS)
+        .padding(.top, Theme.spacingXS)
+        .padding(.bottom, Theme.spacingXS)
+        .background(Theme.bg)
+        .animation(
+            Theme.standard(reduceMotion: reduceMotion),
+            value: viewModel.avatarMood
+        )
+    }
+
     private func addPhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
             guard let data = try? await item.loadTransferable(type: Data.self) else {
@@ -359,7 +411,7 @@ private struct ChatContentView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Theme.spacingL) {
+                LazyVStack(alignment: .leading, spacing: Theme.spacingM) {
                     if viewModel.hasMoreHistory {
                         Button {
                             Task { await viewModel.loadEarlier() }
@@ -391,16 +443,21 @@ private struct ChatContentView: View {
                         )
                         .padding(.top, 40)
                     }
+                    let snapshot = viewModel.messages
                     ForEach(
-                        Array(viewModel.messages.enumerated()),
+                        Array(snapshot.enumerated()),
                         id: \.element.id
                     ) { index, message in
+                        // Read the neighbour from the same snapshot:
+                        // indexing the live array would mix rows from
+                        // different generations mid-mutation.
+                        let previous = index > 0 ? snapshot[index - 1] : nil
                         MessageRow(
                             message: message,
                             agentId: agent.agentId,
                             agentName: agent.name,
-                            showAgentName: index == 0
-                                || viewModel.messages[index - 1].isUser,
+                            showAgentName: previous == nil
+                                || !(previous?.isUser ?? true),
                             isSpeaking: ttsPlayer.isSpeaking
                                 && ttsPlayer.speakingMessageId == message.id,
                             onResend: { viewModel.resend(messageId: message.id) },
@@ -413,6 +470,14 @@ private struct ChatContentView: View {
                                     )
                                 }
                             }
+                        )
+                        // Muse-style rhythm: one gap inside a run,
+                        // double the air where the speaker changes —
+                        // the turn boundary reads before the text.
+                        .padding(
+                            .top,
+                            previous.map { $0.isUser != message.isUser }
+                                == true ? Theme.spacingM : 0
                         )
                         .id(message.id)
                         .transition(messageInTransition)
@@ -869,7 +934,9 @@ private struct ChatContentView: View {
                             .buttonStyle(.pressable)
                         }
                     }
-                    .padding(.horizontal, Theme.spacingM)
+                    // The composer VStack already pads to the screen
+                    // margin — an extra inset here would double-indent
+                    // the chips against the field.
                     .padding(.vertical, Theme.spacingXS)
                 }
                 .transition(.opacity)
@@ -915,7 +982,7 @@ private struct ChatContentView: View {
                         )
                 }
             }
-            .padding(.horizontal, Theme.spacingM)
+            .padding(.horizontal, Theme.spacingL)
             .padding(.vertical, Theme.spacingS)
             .animation(
                 Theme.standard(reduceMotion: reduceMotion),
@@ -1006,11 +1073,12 @@ private struct ChatContentView: View {
         }
     }
 
-    /// Composer: one floating capsule holds attach, field, mic,
-    /// stop and send (fork system composer, radius 26, hairline +
-    /// ambient shadow) instead of a flat strip with a filled pill
-    /// inside it. Stop and send coexist while busy — a draft must
-    /// never hide the only way to stop a running turn.
+    /// WeChat-style composer: one grey capsule field between a plus
+    /// button and a mic button, with send (and stop while busy)
+    /// outside the capsule. **Long-press the field to talk** — the
+    /// press-and-hold gesture WeChat trained everyone on — while a
+    /// plain tap still focuses typing. The mic button remains for
+    /// discoverability and accessibility.
     private var composer: some View {
         VStack(spacing: Theme.spacingS) {
             quickActionsBar
@@ -1040,7 +1108,9 @@ private struct ChatContentView: View {
                         .transition(.opacity)
                 }
             }
-            HStack(alignment: .bottom, spacing: 2) {
+            HStack(alignment: .bottom, spacing: Theme.spacingS) {
+                // Left of the field, WeChat layout: plus for photos
+                // and files.
                 Menu {
                     Button {
                         showingPhotoPicker = true
@@ -1062,30 +1132,13 @@ private struct ChatContentView: View {
                 .disabled(!viewModel.canCompose)
                 .accessibilityLabel("添加附件")
 
-                TextField("发消息", text: $draft, axis: .vertical)
-                    .focused($composerFocused)
-                    .lineLimit(1...5)
-                    .font(.body)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: Theme.minTouchTarget)
-                    .disabled(!viewModel.canCompose)
+                // The capsule field. Long-press starts voice input
+                // (WeChat muscle memory); a quick tap opens the
+                // keyboard as always.
+                fieldCapsule
 
-                if dictation.isRecording {
-                    Button {
-                        Haptics.light()
-                        dictation.cancel()
-                        draft = draftBase
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.textSecondary)
-                            .frame(width: 36, height: Theme.minTouchTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.pressable)
-                    .accessibilityLabel("取消听写，恢复原草稿")
-                }
-
+                // Right of the field: mic — a plain tap toggles
+                // dictation, long-press is reserved by the field.
                 Button {
                     Haptics.light()
                     if dictation.isRecording {
@@ -1119,21 +1172,8 @@ private struct ChatContentView: View {
                 }
                 sendButton
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(
-                Theme.surface,
-                in: RoundedRectangle(
-                    cornerRadius: Theme.radiusComposer, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(
-                    cornerRadius: Theme.radiusComposer, style: .continuous)
-                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
-            }
-            .shadow(color: Theme.shadow, radius: 24, x: 0, y: 6)
         }
-        .padding(.horizontal, Theme.spacingM)
+        .padding(.horizontal, Theme.spacingL)
         .padding(.top, Theme.spacingXS)
         .padding(.bottom, Theme.spacingS)
         .background(Theme.bg)
@@ -1145,6 +1185,79 @@ private struct ChatContentView: View {
             Theme.quick(reduceMotion: reduceMotion),
             value: viewModel.isBusy
         )
+    }
+
+    /// The grey capsule the text sits in (WeChat's single input
+    /// pill), plus the hold-to-talk affordance. While dictation is
+    /// live the field shows the wave + hint instead of the caret.
+    private var fieldCapsule: some View {
+        Group {
+            if dictation.isRecording {
+                // Holding: waveform replaces the caret so the state
+                // reads at a glance; releasing ends dictation.
+                HStack(spacing: Theme.spacingM) {
+                    HStack(alignment: .center, spacing: 2) {
+                        ForEach(0..<5, id: \.self) { index in
+                            Capsule()
+                                .fill(Theme.accent)
+                                .frame(
+                                    width: Theme.dictationBarWidth,
+                                    height: barHeight(index: index))
+                        }
+                    }
+                    .animation(
+                        reduceMotion ? nil : .easeOut(duration: 0.12),
+                        value: dictation.level
+                    )
+                    Text("松开结束，说话内容将转为文字")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, Theme.spacingM)
+                .frame(minHeight: Theme.composerFieldHeight)
+                .contentShape(Capsule())
+                .onTapGesture {
+                    Haptics.light()
+                    dictation.cancel()
+                    draft = draftBase
+                }
+            } else {
+                TextField("发消息", text: $draft, axis: .vertical)
+                    .focused($composerFocused)
+                    .lineLimit(1...5)
+                    .font(.body)
+                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.vertical, Theme.composerFieldPaddingV)
+                    .frame(minHeight: Theme.composerFieldHeight)
+                    .disabled(!viewModel.canCompose)
+            }
+        }
+        .background(Theme.fill, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
+        }
+        // WeChat hold-to-talk: a hold ≥0.3 s starts dictation and
+        // **releasing stops it** (the transcribed text lands in the
+        // draft). A quick tap never reaches the long-press and still
+        // focuses the keyboard; while already recording, a tap on the
+        // wave cancels (draft restored above).
+        .onLongPressGesture(minimumDuration: 0.3) {
+            guard viewModel.canCompose, !dictation.isBusy else {
+                return
+            }
+            Haptics.light()
+            draftBase = draft
+            dictation.beginHold(
+                api: session.api,
+                hotwords: [agent.name, "Octop"])
+        } onPressingChanged: { pressing in
+            // Finger lifted (before or after the hold fired): end the
+            // hold session. A no-op when nothing was started.
+            guard !pressing else { return }
+            dictation.endHold()
+        }
     }
 
     /// Always reachable while a turn runs, draft or not. Ink disc
@@ -1217,7 +1330,7 @@ private struct ChatContentView: View {
                         Capsule()
                             .fill(Theme.destructive)
                             .frame(
-                                width: 3,
+                                width: Theme.dictationBarWidth,
                                 height: barHeight(index: index))
                     }
                 }

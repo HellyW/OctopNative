@@ -206,35 +206,3 @@ struct ChatStatusLine: View {
         }
     }
 }
-
-/// Navigation-bar identity: small animated avatar + expert name + the
-/// live status line, one row aligned with the back button and the
-/// trailing action buttons (modern nav-bar placement instead of a tall
-/// centred hero block).
-struct ChatIdentityTitle: View {
-    var mood: AvatarMood
-    var statusText: String
-    var expertName: String
-    var imageURL: URL?
-
-    var body: some View {
-        HStack(spacing: Theme.spacingS) {
-            AnimatedAvatarView(
-                mood: mood,
-                fallbackName: expertName,
-                fallbackImageURL: imageURL,
-                size: 32
-            )
-            VStack(alignment: .leading, spacing: 0) {
-                Text(expertName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                ChatStatusLine(mood: mood, statusText: statusText)
-            }
-        }
-        .frame(maxWidth: 240)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(expertName)，\(statusText)")
-    }
-}

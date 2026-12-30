@@ -87,8 +87,7 @@ struct ConnectAppsProbeView: View {
         HStack(spacing: Theme.spacingM) {
             SettingsIconTile(
                 systemImage: "apps.iphone",
-                tint: state == .supported
-                    ? Theme.accent : Theme.textTertiary
+                isMuted: state != .supported
             )
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 Text("连接应用")

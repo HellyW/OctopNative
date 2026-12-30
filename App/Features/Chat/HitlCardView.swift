@@ -23,8 +23,9 @@ struct HitlCardView: View {
         VStack(alignment: .leading, spacing: Theme.spacingM) {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: isQuestionCard ? "questionmark.circle.fill" : "hand.raised.fill")
+                    .font(.body.weight(.medium))
                     .foregroundStyle(Theme.warning)
-                    .frame(width: Theme.iconTile, height: Theme.iconTile)
+                    .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
                     .background(Theme.warningBackground, in: Circle())
                 Text(isQuestionCard ? "需要你的回答" : "需要你的批准")
                     .font(.headline)

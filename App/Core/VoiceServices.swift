@@ -107,6 +107,11 @@ final class SpeechDictation: ObservableObject {
     private var recordingURL: URL?
     private var route: DictationLogic.Route = .onDevice
     private var hotwords: [String] = []
+    /// A hold-to-talk requested a start that is still warming up
+    /// (permission prompt, route fetch). The release callback runs
+    /// through this flag, so lifting the finger during start-up
+    /// aborts instead of recording to nobody.
+    private var holdRequested = false
     private var confirmedText = ""
     private var segmentText = ""
     private var segmentStartedAt = Date()
@@ -129,6 +134,27 @@ final class SpeechDictation: ObservableObject {
         }
     }
 
+    /// Hold-to-talk entry (WeChat): dictation runs while the finger
+    /// is down; `endHold()` on release finishes and transcribes.
+    func beginHold(api: APIClient?, hotwords: [String]) {
+        guard !isBusy else { return }
+        holdRequested = true
+        Task {
+            await start(api: api, hotwords: hotwords)
+            // start() bailed (denied / disabled / failed): clear the
+            // hold so the later release is a no-op.
+            if !isRecording { holdRequested = false }
+        }
+    }
+
+    /// Finger lifted: end the session. If start-up had not finished
+    /// recording yet, the pending start is cancelled instead.
+    func endHold() {
+        holdRequested = false
+        guard isRecording else { return }
+        stop()
+    }
+
     func start(api: APIClient?, hotwords: [String]) async {
         guard !isBusy else { return }
         errorMessage = nil
@@ -145,28 +171,38 @@ final class SpeechDictation: ObservableObject {
             cachedActiveStt = nil
             cachedActiveServer = serverKey
         }
-        route = DictationLogic.route(activeStt: cachedActiveStt)
+        let isHold = holdRequested
         if let api {
-            Task { [weak self] in
+            if cachedActiveStt == nil {
+                // First use on this server: resolve synchronously so
+                // this session routes correctly. One request — the
+                // old code fired this fetch twice concurrently.
                 if let active: ActiveVoice = try? await api.send(
-                    method: "GET", path: "/api/voice/active"
-                ) {
-                    self?.cachedActiveStt = active.stt
-                    self?.cachedActiveServer = serverKey
+                    method: "GET", path: "/api/voice/active") {
+                    cachedActiveStt = active.stt
+                    cachedActiveServer = serverKey
+                }
+            } else {
+                // Known route: refresh in the background for next time.
+                Task { [weak self] in
+                    if let active: ActiveVoice = try? await api.send(
+                        method: "GET", path: "/api/voice/active"
+                    ) {
+                        self?.cachedActiveStt = active.stt
+                        self?.cachedActiveServer = serverKey
+                    }
                 }
             }
-            if cachedActiveStt == nil,
-               let active: ActiveVoice = try? await api.send(
-                   method: "GET", path: "/api/voice/active") {
-                cachedActiveStt = active.stt
-                route = DictationLogic.route(activeStt: active.stt)
-            }
+            // Released during the route fetch: nothing to record to.
+            if isHold, !holdRequested { return }
         }
+        route = DictationLogic.route(activeStt: cachedActiveStt)
         if route == .disabled {
             errorMessage = "服务器未启用语音识别（STT 已关闭），可在语音设置中开启。"
             return
         }
         guard await requestMicPermission() else { return }
+        if isHold, !holdRequested { return }
         if route == .cloud, api != nil {
             await startCloud(api: api)
         } else {

@@ -120,8 +120,6 @@ enum Theme {
     static let radiusActionCard: CGFloat = 16
     static let radiusBubble: CGFloat = 20
     static let radiusSheet: CGFloat = 24
-    /// Composer capsule (fork system composer: 26; one step rounder).
-    static let radiusComposer: CGFloat = 28
     // Legacy scale, mapped onto the ladder.
     static let radiusS: CGFloat = 10
     static let radiusM: CGFloat = 14
@@ -133,13 +131,23 @@ enum Theme {
     static let minTouchTarget: CGFloat = 44
     /// Conversation-row avatar (WeChat density).
     static let avatarRow: CGFloat = 48
-    /// Settings leading icon tile.
-    static let iconTile: CGFloat = 34
     /// Extra leading for CJK message text: fork `reading` is body
     /// 17/25 against the system 17/22, i.e. +3 line spacing.
     static let readingLineSpacing: CGFloat = 3
     /// Opacity of a control that cannot be used right now (fork 0.4).
     static let disabledOpacity: Double = 0.4
+    /// Settings leading-icon tile: small quiet glyph on a fill.
+    static let settingsIcon: CGFloat = 28
+    static let settingsIconRadius: CGFloat = 8
+    /// Chat custom-header avatar (Muse-style centre identity).
+    static let headerAvatar: CGFloat = 40
+    /// Chat custom-header identity max width before truncation.
+    static let headerIdentityMaxWidth: CGFloat = 240
+    /// Composer capsule: WeChat-style field.
+    static let composerFieldHeight: CGFloat = 40
+    static let composerFieldPaddingV: CGFloat = 9
+    /// Dictation wave bars in the composer.
+    static let dictationBarWidth: CGFloat = 3
 
     // MARK: - Motion (fork: press 120 ms, state 200 ms, sheet 300 ms)
 
@@ -332,22 +340,24 @@ extension ButtonStyle where Self == SecondaryButtonStyle {
     static var secondaryAction: SecondaryButtonStyle { SecondaryButtonStyle() }
 }
 
-/// Settings-style leading icon: white glyph on a soft ink tile.
-/// Monochrome by design — the fork reserves colour for status.
-/// WeChat/Telegram tile proportions: 34 pt squircle, 10 pt radius.
+/// Settings-style leading icon: a small quiet glyph on a
+/// near-invisible fill. No colored blocks — the row text carries the
+/// hierarchy; muted state greys the glyph for proven-unsupported
+/// capabilities.
 struct SettingsIconTile: View {
     var systemImage: String
-    var tint: Color = Theme.accent
+    var isMuted: Bool = false
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.callout.weight(.semibold))
-            .foregroundStyle(Theme.textInverse)
-            .frame(width: Theme.iconTile, height: Theme.iconTile)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(isMuted ? Theme.textTertiary : Theme.textSecondary)
+            .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
             .background(
-                tint,
+                Theme.fill,
                 in: RoundedRectangle(
-                    cornerRadius: Theme.radiusPill, style: .continuous)
+                    cornerRadius: Theme.settingsIconRadius,
+                    style: .continuous)
             )
             .accessibilityHidden(true)
     }
