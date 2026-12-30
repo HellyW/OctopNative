@@ -121,18 +121,18 @@ VoiceCallEngine (每通电话一个)
 - `HistoryPage.hitlPending`：旧服务端发裸 boolean → 无 pending_id 无可应答 → 解码为 nil。
 - `ToolSettings`：三种形态（`{tools:[{name,enabled}]}` / `{name:bool}` / `{settings:{…}}`）读入并**按原形态写回**。
 
-### 4.3 ChatSocket（285 行）
+### 4.3 ChatSocket（303 行）
 
-- `WS /api/agents/{id}/chat/ws?token=`；25s 应用层 ping（服务端不发心跳）。
+- `WS /api/agents/{id}/chat/ws?token=`；25s 应用层 ping（服务端不发心跳）。**75s 半开看门狗**（`SocketReconnectPolicy.isSilent`）：25s 心跳发出时若距最后一帧 ≥75s（≈3 个心跳无回音）→ 判定死链（NAT 失效/服务端消失时 send 仍能写进内核缓冲）→ teardownBroken 拆链重连；流式轮次持续刷新 lastInboundAt 不会误伤。
 - 指数退避重连：1/2/4/8/16、封顶 30s（`SocketReconnectPolicy`，与 SessionSocket 共用）。
 - **连接状态机** `ChatConnectionState`：disconnected/connecting/connected/reconnecting/failed。连接成功以**收到第一帧**为准（握手被拒常表现为无码 1006，代码注释明确此契约）。
 - `sendJSON` 返回 Bool：无 socket 同步返回 false；**异步发送失败会主动拆掉 socket 并启动重连**（而非静默丢帧）。
 - `sendUserTurn`：附件**必须嵌 `messages[].content`**（顶层 `attachments` 字段被服务端 Pydantic 丢弃）；图片块带 `source{type:url,url,media_type}` + `workspace_path` + `preview_url`；重连后自动 re-subscribe（`subscribedThreadId` 记忆），re-subscribe 的 `turn_status` 回复校准 UI。
 - `onReconnect` 回调（仅在**非首次**连上时触发）→ ChatViewModel.resyncAfterReconnect 刷历史。
 
-### 4.4 SessionSocket + LocalNotifier（214 行）
+### 4.4 SessionSocket + LocalNotifier（242 行）
 
-- `WS /api/notifications/ws?token=`，登录期间全局一条。同样心跳/退避。
+- `WS /api/notifications/ws?token=`，登录期间全局一条。同样心跳/退避 + 75s 半开看门狗；ping/JSON 统一走一个 send 路径，**异步发送失败按 task 身份守卫触发 teardownBroken 重连**（不再吞错）。
 - `dashboard_push` → `onDashboardPush`（agentId, threadId, text, agentName）。
 - **设备探测复用**（ConnectAppsProbeView）：`startDeviceProbe/stopDeviceProbe` 发 `device_tools.register`（注册一个无害的 `clipboard.read`，`requires_confirmation:true`）；收到 `device_tool_call` 即证明服务端支持设备在场 → **永远拒绝执行**（回 refusalPayload）并记录 → `onDevicePresence` → `capabilities.mark(.connectApps, .supported)`。探测仅在该页打开期间注册，不常驻。
 - LocalNotifier：后台 push 时发本地通知；前台只刷列表。
@@ -145,34 +145,36 @@ VoiceCallEngine (每通电话一个)
 
 `kSecClassGenericPassword`，service `com.hellyw.octopnative`，`kSecAttrAccessibleAfterFirstUnlock`。六把钥匙：accessToken / baseURL / username / cachedUser / dashscopeKey / callEndpoint。登出仅清 token+cachedUser（baseURL/username 留作登录预填）。**代码零硬编码服务器地址与凭据**。
 
-### 4.7 AppSession（292 行）
+### 4.7 AppSession（313 行）
 
 - State：restoring / signedOut / signedIn；RootView 按此切换（动画 + scenePhase → isForeground）。
-- 登录流：`checkServer`（`/api/health` 判 setup_required，顺带拉 captcha 配置）→ `login`（MFA 则记 pendingBaseURL/Username 返回挑战）→ `verifyMfa` → `completeLogin`（写 Keychain、建 client、startNotifications）。
-- `makeClient` 挂 onTokenRenewed → Keychain 持久化。
+- 登录流：`checkServer`（`/api/health` 判 setup_required，拉回 captcha 配置）→ `login`（MFA 则记 pendingBaseURL/Username 返回挑战）→ `verifyMfa` → `completeLogin`（写 Keychain、建 client、enterSignedInState）。LoginView 每步互斥提交（isBusy + 请求地址快照，地址中途被改的旧响应直接丢弃）；验证码 token 输入框在账号步；MFA 步可返回重新登录；更换服务器会清空密码/验证码/MFA 上下文。
+- `makeClient` 挂 onTokenRenewed，**带身份守卫（self.api === client 才写 Keychain）**——被替换的旧 client 续期不得覆盖新账号的 token。
 - `unreadRefreshToken`：每次 dashboard_push / 本地标已读 bump，会话列表 onChange 重载。
-- 登出（logout / handleUnauthorized 共用 clearCredentials）：清 token+cachedUser **并清空 CacheStore**——缓存里的会话内容属于用户数据，不随登出留盘。
+- 登出（logout / handleUnauthorized 共用 async clearCredentials）：停通知、清 token+cachedUser、断开 client 引用，然后 `await 离场 cache.invalidate()`——原子清空本账号 scope 并把 actor 封为已失效，登出前捕获的旧写入全部被拒；**其他账号的 scope 行不动**。
 
-### 4.8 CacheStore（App/Core/CacheStore.swift，本地缓存层）
+### 4.8 CacheStore（App/Core/CacheStore.swift，本地缓存层，v2）
 
-- **系统 SQLite3**（`import SQLite3` + libsqlite3.tbd，零第三方依赖）：actor 串行化，表 `cache(key TEXT PRIMARY KEY, payload BLOB, updated_at REAL)` WITHOUT ROWID，WAL + busy_timeout 2s；DB 在 Application Support/OctopCache.sqlite3（测试注入临时路径）。
+- **系统 SQLite3**（`import SQLite3` + libsqlite3.tbd，零第三方依赖）：表 `cache_v2(scope TEXT, key TEXT, payload BLOB, PRIMARY KEY(scope,key))` WITHOUT ROWID，WAL + busy_timeout 2s；DB 在 Application Support/OctopCache.sqlite3（测试注入临时路径）。
+- **每次登录一个 actor**（`AppSession.enterSignedInState` 构造，`private(set) var cache`）：网络任务在起點捕获该实例，登录切换后旧任务仍持有离场 actor——它不会写进新账号，而 `invalidate()` 使离场 actor 原子清空并拒绝后续读写（actor 内同步执行，删除与封禁之间无 await 间隙）。scope = `CacheKey.scope(server:完整URL, userID:稳定id, username 兜底)`。
+- **键组件 Base64 编码**：agentId/threadId 里的点是数据不是分隔符，`("a.b","c")` 与 `("a","b.c")` 不可能同键。条目：`agents.mine`；`threads.{agent}`；`history.{agent}.{thread}`=最新一页历史（limit 50）；`preview.{agent}.{thread}`=行预览页（limit 5，history_loading 中的空页不缓存）。
 - **存服务端原始 JSON bytes 而非解码后模型**：读缓存走与网络完全相同的 JSONDecoder 管线，服务端契约变化时缓存只解码失败被忽略（`try?` 全兜底），绝不被误读。
-- **键带账号作用域**（`CacheKey.*` 全部首参 `scope` = `AppSession.cacheScope` = host+username）：缓存按服务器+账号从构造上隔离——即使登出清空与在途写缓存竞争漏了一条，也只落在离场账号自己的命名空间，新账号永远读不到。全部键 `v1.` 前缀，改格式即 removePrefix 迁移。条目：`history.{scope}.{agent}.{thread}`=最新一页历史（limit 50）；`threads.{scope}.{agent}`；`preview.{scope}.{agent}.{thread}`=行预览页（limit 5）；`agents.mine.{scope}`。
-- **写守卫**：所有 save 前查 `Task.isCancelled`（视图 .task 取消→登出拆视图→在途请求的写被丢弃）；零长度 BLOB 按命中返回 `Data()`（sqlite3_column_blob 对空 blob 返回 NULL，用列类型区分 miss）。
-- **失败安全**：DB 打不开（路径无效等）自动降级为进程内字典，缓存故障绝不影响主流程。
-- API：save/load/remove/removePrefix（LIKE 通配符转义）/removeAll/totalBytes。
-- 消费方：ChatViewModel（历史页冷开秒显 + fetchThreads 缓存）、ChatView 抽屉（cachedThreads 预填）、ConversationsView（agents/threads/preview 三级缓存回退，离线渲染整页列表）、SettingsView（本地缓存行显示体积+清除）、AppSession（登出清空）。
-- 测试：Tests/CacheStoreTests.swift（roundtrip/覆盖/前缀删除含通配符转义/清空/字节数/降级/键规范）。
+- **写守卫**：所有 save 前查 `Task.isCancelled`（视图 .task 取消→登出拆视图→在途请求的写被丢弃）；actor 失效后 save 返回 false；零长度 BLOB 用 `sqlite3_bind_zeroblob` 写、按命中返回 `Data()`（sqlite3_column_blob 对空 blob 返回 NULL，用列类型区分 miss）。
+- **失败安全**：DB 打不开自动降级为该 actor 进程内字典；`prepare/bind/step` 返回码全部检查，OSLog 只记操作名+SQLite 错误码，**绝不打印服务器/账号/键/内容**。Settings 的"清除缓存"只清当前账号 scope，失败有错误提示、不假报成功。
+- API：`save(key:data:)` / `load(key:)` / `remove(_:)` / `removePrefix(_:)`（substr 精确前缀比较——LIKE 会误删 `Alice`/`alice.dev` 这类同形账号，已弃用）/ `removeAll()`（仅本 scope）/ `invalidate()` / `totalBytes()`。
+- 兼容说明：v1 的 `cache` 表（host|username 旧作用域，无法安全映射到新身份）**保留在磁盘但不再读取**——逻辑上不可见，未物理删除，不做静默迁移。
+- 消费方：ChatViewModel（历史页冷开秒显 + fetchThreads 缓存）、ChatView 抽屉（cachedThreads 预填）、ConversationsView（agents/threads/preview 三级缓存回退，离线渲染整页列表）、SettingsView（本地缓存行显示体积+清除）、AppSession（登出 invalidate 离场实例）。
+- 测试：Tests/CacheStoreTests.swift（roundtrip/覆盖/前缀删除含大小写与通配符字面量/同库多账号精确隔离+离场失效+迟到写拒绝/键组件不可重叠/scope 完整区分 scheme+port+路径+账号/空 BLOB/降级/字节数）。
 
 ## 5. 聊天子系统（Features/Chat/，约 3300 行）
 
-### 5.1 ChatViewModel（1285 行，最复杂的类）
+### 5.1 ChatViewModel（1504 行，最复杂的类）
 
 **状态发布**（全部 private(set)）：messages / isBusy（didSet false→drainQueue）/ queuedCount / isLoadingHistory / hasMoreHistory / pendingHitl / isAnsweringHitl / errorMessage / threadTitle / pendingAttachments / modelCatalog(+Loaded) / selectedModelRef / conversationMode / reasoningMode / isSocketConnected / connectionState / isCancelling / cancelUnconfirmed / forceUnlocked / isStalled / transientMood。
 
 **发送生命周期**：
-- `send` →（canSend）`deliver` 或 `enqueue`。`deliver`：乐观上屏（sendState=.sending）→ `pendingEchoText/MessageId` 记录 → isBusy=true → `sendUserTurn(clientPendingId: 本地消息ID)`；返回 false → markSendFailed。
-- **echo 匹配**：`handle(.user)` 先按 pendingEchoText 文本匹配吞掉（markPendingEchoSent 置 .sent），否则追加 echo 气泡；`turnStarted/turnResumed` 也兜底 markPendingEchoSent。
+- `send` →（canSend）`deliver` 或 `enqueue`。`deliver`：乐观上屏（sendState=.sending）→ `pendingEcho = PendingUserEcho(localID, text)` 记录 → isBusy=true → `sendUserTurn(clientPendingId: 本地消息ID)`；返回 false → markSendFailed。
+- **echo 匹配（PendingUserEcho）**：`handle(.user)` 先比对——显式 `client_pending_id`（帧新增可选字段，宽容解码）优先于本地 ID；无 ID 的旧服务端仅允许**首尾空白规范化后完全同文**匹配，截断/其他设备的消息绝不会被误吞。命中后本地气泡**改用服务端 message_id**（后续历史页同行不再重复出气泡），置 .sent；未命中且带 message_id 的按 id 去重后作为 echo 气泡追加。`turnStarted/turnResumed` 兜底 markPendingEchoSent（echo 匹配窗口保持到 turn.ended/turn_status inactive 才关闭）。
 - **重发**：`resend` 由 canSend + sendFailed 双守卫（双击防重复提交），复用同一 client_pending_id。
 - **本地队列**：忙时/HITL 待答时输入进 `queuedTurns`，busy→false 逐条 drain；长按可 cancelQueued。队列属当前线程，不持久化。
 
@@ -181,7 +183,7 @@ VoiceCallEngine (每通电话一个)
 - tool_call_chunk 按 `chunk-{index}` 累积 argsText；tool_result 按 id/名称/唯一未完成工具回填。
 - hitl_required → pendingHitl + finishStreaming（保持 busy）；done 仅 hitlPaused 时结束流式，**不释放 busy**（done≠turn.ended 契约）；turn.ended → confirmIdleFromServer + finishStreaming + 瞬态表情 + markRead + 刷最新页（仅当未深翻页 nextOffset<=50）；turn_status active/inactive 校准 busy。
 - error → turnHadError + 流式气泡挂 errorText + 空回复时回滚最后一条用户消息为 sendFailed。
-- thread 隔离：`isForThisThread` 过滤（**无 thread_id 的帧放行**——契约如此）。
+- **迟到帧防护（streamClosed）**：turn.ended 或 turn_status inactive 即封流——之后同线程迟到的 token/reasoning 不再置忙、不再动 messages；新一轮 turn.started/turn.resumed/turn_status active 解封。旧版服务器无启动帧直接发 token 的首条流照常工作。thread 隔离：`isForThisThread` 过滤（**无 thread_id 的帧放行**——契约如此）。
 
 **历史分页**：
 - offset 语义：每存储行计数（含 tool 行），下一页 `offset + limit`，绝不 `offset + messages.count`；stableID（id 优先，否则 role|时间戳|文本前缀）去重跨页重叠。
@@ -201,17 +203,18 @@ VoiceCallEngine (每通电话一个)
 
 ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中 > 忙（有内容=running 无=starting）> 失败/idle）/ MessageSendState / DraftStore.key（`draft.{agentId}.{threadId}`）/ ChatScrollPolicy（前置历史绝不拽底；近底或末条是自己才跟随）/ ToolArgsFormatter（仅完整可解析 JSON 才美化，否则原文标注生成中）/ CancelEscalation / TurnWatchdog / QueueGate。**全部 nonisolated 纯函数，可脱离 socket 单测。**
 
-### 5.3 ChatView（约 1600 行）
+### 5.3 ChatView（1858 行）
 
 - 页面结构：messageList + HitlCard + 各横幅（重连 / cancelUnconfirmed / forceUnlocked / stalled）+ 待发附件条 + composer（空草稿时上方显示快捷指令 chips：新对话 / 压缩上下文 / 继续 / 总结对话——点按填入草稿并聚焦，纯客户端模板，走普通 `user_turn`）。
-- 导航栏身份（`.toolbar` principal）：ChatIdentityTitle（AnimatedAvatarView 32 + 专家名 + ChatStatusLine 彩点+状态文案）；trailing 电话 + 更多菜单（历史对话→开抽屉 / 专家详情 / 模型与模式）。`.toolbarBackground(.ultraThinMaterial)`。**系统返回键保留**（MinimalBackButton 只去文字，保边缘滑动手势）。
+- **自定义聊天头部**（Muse 式，系统导航栏整体隐藏）：左返回 chevron、中间上下结构（AnimatedAvatarView 40 + ChatStatusLine 彩点+状态文案）**可点**、右电话。次要入口收进中间身份的 Menu：历史对话（开抽屉）/ 专家详情 / 模型与模式——不再额外加按钮，无偏移出屏的图标。
 - `viewModel.statusText`：与 avatarMood 同优先级的纯文字状态（等待确认 / 重连中 / 正在执行 X / 排队 N 条 / 长时间无响应 / 已本地解锁 / 已完成 / 出错了 / 空闲）。
+- **Composer（微信式）**：灰底胶囊输入框，左 + 附件、右麦克风、忙时停止、发送。**长按输入框按住说话**：`onLongPressGesture` 触发 `dictation.beginHold`，`onPressingChanged(false)`（松手）触发 `endHold`——松开即结束并转写；启动期（权限/路由请求）就松手会取消未成形的录音（SpeechDictation.holdRequested）；录音中点波形取消并恢复原草稿；轻点仍聚焦键盘；麦克风按钮保留点击切换的显性入口。
 - **手势**（一个 `DragGesture(minimumDistance: 0)` simultaneous 于消息列表，阈值常量在 ChatGestures）：左滑 >56pt（水平主导、起点 x>24 避让系统边缘返回）→ ThreadDrawer 右侧抽屉；按住不动 ≥0.6s（晚于系统 context menu 触发，长按消息不会闪环）出现 NewChatHoldRing，环满 1.3s 即时创建新会话（位移 >10pt 取消；onChanged 完成时触发 + onEnded 兜底静止手指）；键盘弹出时下拉 >32pt → 收键盘并滚到底；底部上拉两段式刷新（PullRefreshPhase：hinting"继续上拉确认刷新，松开取消"→ 48pt armed"松开立即刷新"→ 松手触发 `syncHistory`；拉回阈值以下再松手 → "已取消刷新"提示 1.2s，进度环以 48pt 拉满为 100%）。`.scrollDismissesKeyboard(.immediately)`。
 - **ThreadDrawer**（右滑关闭，阈值 120pt 或速度 >700）：列当前专家线程（新建对话行置顶、当前线程高亮）、点选切换（`.id` 重建）；打开时 `.task(id:)` 拉取线程（viewModel.fetchThreads）。
 - 新会话入口三处：抽屉"新建对话"、快捷 chip、长按环——统一 `viewModel.createThread()`（POST threads）→ `selectThread` 切换。
 - `.id(thread.threadId)` 切线程整页重建（草稿从 UserDefaults 恢复）；`.toolbar(.hidden, for: .tabBar)` push 后藏 TabBar。
 - 智能滚动：isNearBottom/hasNewBelow + 回到底部按钮；草稿 onChange 即存；scenePhase active → resync（内部走 syncHistory）；dictation.transcript 变化按 DictationLogic.joinDraft 并入草稿；空消息且加载中 → LoadingStateView。
-- **历史缓存**：fetchHistory 走 requestData 拿原始字节，最新一页成功即写 CacheStore（Task 已取消则跳过）；loadHistory 冷开（messages 为空）先渲染缓存页（turnActive/HITL 强制忽略——只有实时响应可置忙/挂确认），网络成功后照常合并覆盖；**网络失败且屏幕上是缓存内容时，缓存的分页状态不可信（线程可能已增长使偏移漂移）→ 隐藏"查看更早"**，下次成功刷新恢复。解码失败即静默忽略。抽屉打开时 cachedThreads 先填列表再刷新。
+- **历史缓存**：fetchHistory 走 requestData 拿原始字节，最新一页成功即写本次登录的 cache actor（Task 已取消则跳过；actor 失效后写被拒）；loadHistory 冷开（messages 为空）先渲染缓存页（turnActive/HITL 强制忽略——只有实时响应可置忙/挂确认），网络成功后照常合并覆盖；**网络失败且屏幕上是缓存内容时，缓存的分页状态不可信（线程可能已增长使偏移漂移）→ 隐藏"查看更早"**，下次成功刷新恢复。解码失败即静默忽略。抽屉打开时 cachedThreads 先填列表再刷新。
 - Markdown 块级渲染（MarkdownText.swift）：自研行解析器 → heading/paragraph/list/quote/table/code/rule 六块；块内 inline 用 `AttributedString(markdown:)`；代码块有复制按钮；**流式不完整降级**：未闭合围栏渲染为代码卡、残缺表格保持段落。
 
 ### 5.4 附件（AttachmentView，385 行）
@@ -226,17 +229,17 @@ ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中
 
 ## 6. 会话列表与线程
 
-- **ConversationsView**（542 行）：每行=专家+其线程聚合（最近活跃线程的预览/时间、未读总数、任一线程置顶则行置顶 pinnedThreadIds）。搜索本地过滤（专家名/线程标题）；下拉刷新；unreadRefreshToken onChange 重载；行重排用动画（identity=专家）。点行 → `open`：最近线程（无线程则 POST 新建）→ ChatRoute push。左滑标已读 / 长按看详情。**缓存优先**：loadFromCache 用 agents.mine + threads/preview 缓存离线渲染整页（无网络调用），网络成功后覆盖；线程/预览拉取失败各自回退缓存而非降级成空行；有缓存时加载不显示全屏 spinner。
+- **ConversationsView**：每行=专家+其线程聚合（最近活跃线程的预览/时间、未读总数、任一线程置顶则行置顶 pinnedThreadIds）。搜索本地过滤（专家名/线程标题）；下拉刷新；unreadRefreshToken onChange 重载；行重排用动画（identity=专家）。点行 → `open`：最近线程（无线程则 POST 新建）→ ChatRoute push。左滑标已读 / 长按看详情。**缓存优先**：loadFromCache 用本次登录 cache actor 的 agents.mine + threads/preview 缓存离线渲染整页（api==nil 全走缓存、无网络调用），网络成功后覆盖（回写 UI 前查 Task.isCancelled + session.api 身份）；线程/预览拉取失败各自回退缓存而非降级成空行；有缓存时加载不显示全屏 spinner。**专家聚合并发窗口 3**（自托管服务器弱网下突发请求会超时；group 结果循环中遇取消即 break，scope 退出自动取消子任务）；预览 history_loading 中的空页绝不写缓存。
 - **ThreadListView**（200 行）：聊天页历史线程 sheet（pinned→新近，切换/新建/置顶/删除，409 提示流式中不可删）。**已被 Chat 的右侧 ThreadDrawer 取代，当前无调用方，暂留备用。**
 - **其他页面手势**（swipeActions）：定时任务行 leading=立即运行/启停（allowsFullSwipe:false）、trailing=删除，contextMenu 同步启停；知识库文档 leading=重新索引、trailing=删除（canWrite），contextMenu 补删除；专家详情工具开关行 trailing=启用/停用（复用 toggleBinding 乐观更新+失败回滚）；设置页退出登录 trailing=退出（确认弹窗保留）、服务器地址 leading=复制地址（contextMenu 同步）。
 - **AgentDetailView**（282 行）：状态（state/lastError/渠道/cron 计数）、start/stop/reload（204）、tool-settings 开关（GET 形态感知 PUT 同形态写回）。
 
 ## 7. 语音子系统
 
-### 7.1 听写与朗读（VoiceServices.swift，648 行）
+### 7.1 听写与朗读（VoiceServices.swift，684 行）
 
 - **DictationLogic**（纯逻辑）：路由（browser/空=端侧；none/disabled=禁用；其他=云端）；`mergeSegments` 长听写分段拼接——新段常重听旧段尾部，按最长后缀/前缀重叠去重（CJK 直接拼接、ASCII 词间补空格）；joinDraft。
-- **SpeechDictation**：混合路由（先按缓存 provider 开麦即录，后台刷新下次生效）；云端 m4a 16k mono 录音 → multipart `audio` 上传 `POST /api/voice/stt`，**云端失败回退端侧识别同一段录音**（不丢话语）。端侧：SFSpeechRecognizer(zh-CN) + 分段轮转（50s 段限防 1 分钟识别上限）+ 静默 4s 自动结束（保留文字）+ 无声 7s 报错；hotwords/标点/partial 结果；音量波形（RMS → −50..0 dB 提升曲线）。
+- **SpeechDictation**：混合路由（先按缓存 provider 开麦即录，后台刷新下次生效；**同服务器首用只发一次 `/api/voice/active`**，旧实现会并发两个相同请求）；**按住说话**（`beginHold`/`endHold`，ChatView 长按输入框触发）：启动期（麦克风权限、路由请求）就松手经 `holdRequested` 取消未成形的录音，绝不"松手后才开始录"；`toggle` 仍是麦克风按钮的点击切换入口。云端 m4a 16k mono 录音 → multipart `audio` 上传 `POST /api/voice/stt`，**云端失败回退端侧识别同一段录音**（不丢话语）。端侧：SFSpeechRecognizer(zh-CN) + 分段轮转（50s 段限防 1 分钟识别上限）+ 静默 4s 自动结束（保留文字）+ 无声 7s 报错；hotwords/标点/partial 结果；音量波形（RMS → −50..0 dB 提升曲线）。
 - **TTSPlayer**：`POST /api/voice/tts`（text ≤8000）；active.tts=browser 时借 edge 预设；AVAudioPlayer 轮询自然结束；stop 即取消任务。
 
 ### 7.2 语音通话（VoiceCall/ 五文件 + VoiceCallView，约 2900 行）
