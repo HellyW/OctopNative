@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var showingLogoutConfirm = false
     @State private var isLoggingOut = false
     @State private var capabilityTick = 0
+    @State private var cacheSizeText = "—"
 
     var body: some View {
         NavigationStack {
@@ -88,6 +89,21 @@ struct SettingsView: View {
                         }
                     }
                     LabeledContent("状态", value: session.api == nil ? "未连接" : "已登录")
+                    LabeledContent("本地缓存", value: cacheSizeText)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                Task { await clearCache() }
+                            } label: {
+                                Label("清除缓存", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                Task { await clearCache() }
+                            } label: {
+                                Label("清除缓存", systemImage: "trash")
+                            }
+                        }
                 }
 
                 Section("关于") {
@@ -132,6 +148,9 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .task {
+                cacheSizeText = await cacheSizeLabel()
+            }
             .onReceive(session.capabilities.objectWillChange) { _ in
                 capabilityTick += 1
             }
@@ -251,6 +270,19 @@ struct SettingsView: View {
         guard let urlString = session.baseURL?.absoluteString else { return }
         UIPasteboard.general.string = urlString
         Haptics.success()
+    }
+
+    /// Cache size for the settings row; the fallback text keeps the
+    /// row usable when the store cannot be opened.
+    private func cacheSizeLabel() async -> String {
+        let bytes = await CacheStore.shared.totalBytes()
+        return ByteSizeText.string(bytes) ?? "0 B"
+    }
+
+    private func clearCache() async {
+        await CacheStore.shared.removeAll()
+        Haptics.success()
+        cacheSizeText = await cacheSizeLabel()
     }
 
     static var versionText: String {

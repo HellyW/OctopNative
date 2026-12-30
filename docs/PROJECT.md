@@ -28,6 +28,7 @@ Core/                           与 UI 无关或弱相关的核心层
   APIClient.swift               HTTP 客户端（Bearer、滑动续期、错误信封、SSE、multipart）
   AppSession.swift              登录态持有者（restore/login/MFA/logout、通知 socket 生命周期）
   KeychainStore.swift           Keychain 极简封装（token/baseURL/用户缓存/DashScope Key）
+  CacheStore.swift              本地缓存层（系统 SQLite3 键值 blob，见 §4.8）
   Models.swift                  宽容解码模型 + ServerFrame 帧枚举（未知帧降级 .unknown）
   ExtraModels.swift             模型/上传/用量/知识库/Cron/语音/工具开关等模型
   ChatSocket.swift              聊天 WS（心跳、退避重连、重连后 re-subscribe）
@@ -150,6 +151,17 @@ VoiceCallEngine (每通电话一个)
 - 登录流：`checkServer`（`/api/health` 判 setup_required，顺带拉 captcha 配置）→ `login`（MFA 则记 pendingBaseURL/Username 返回挑战）→ `verifyMfa` → `completeLogin`（写 Keychain、建 client、startNotifications）。
 - `makeClient` 挂 onTokenRenewed → Keychain 持久化。
 - `unreadRefreshToken`：每次 dashboard_push / 本地标已读 bump，会话列表 onChange 重载。
+- 登出（logout / handleUnauthorized 共用 clearCredentials）：清 token+cachedUser **并清空 CacheStore**——缓存里的会话内容属于用户数据，不随登出留盘。
+
+### 4.8 CacheStore（App/Core/CacheStore.swift，本地缓存层）
+
+- **系统 SQLite3**（`import SQLite3` + libsqlite3.tbd，零第三方依赖）：actor 串行化，表 `cache(key TEXT PRIMARY KEY, payload BLOB, updated_at REAL)` WITHOUT ROWID，WAL + busy_timeout 2s；DB 在 Application Support/OctopCache.sqlite3（测试注入临时路径）。
+- **存服务端原始 JSON bytes 而非解码后模型**：读缓存走与网络完全相同的 JSONDecoder 管线，服务端契约变化时缓存只解码失败被忽略（`try?` 全兜底），绝不被误读。
+- 键规范（`CacheKey`，全部 v1. 前缀，改格式即 removePrefix 迁移）：`history.{agent}.{thread}`=最新一页历史（limit 50）；`threads.{agent}`=专家线程列表；`preview.{agent}.{thread}`=会话行预览页（limit 5）；`agents.mine`。
+- **失败安全**：DB 打不开（路径无效等）自动降级为进程内字典，缓存故障绝不影响主流程。
+- API：save/load/remove/removePrefix（LIKE 通配符转义）/removeAll/totalBytes。
+- 消费方：ChatViewModel（历史页冷开秒显 + fetchThreads 缓存）、ChatView 抽屉（cachedThreads 预填）、ConversationsView（agents/threads/preview 三级缓存回退，离线渲染整页列表）、SettingsView（本地缓存行显示体积+清除）、AppSession（登出清空）。
+- 测试：Tests/CacheStoreTests.swift（roundtrip/覆盖/前缀删除含通配符转义/清空/字节数/降级/键规范）。
 
 ## 5. 聊天子系统（Features/Chat/，约 3300 行）
 
@@ -198,6 +210,7 @@ ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中
 - 新会话入口三处：抽屉"新建对话"、快捷 chip、长按环——统一 `viewModel.createThread()`（POST threads）→ `selectThread` 切换。
 - `.id(thread.threadId)` 切线程整页重建（草稿从 UserDefaults 恢复）；`.toolbar(.hidden, for: .tabBar)` push 后藏 TabBar。
 - 智能滚动：isNearBottom/hasNewBelow + 回到底部按钮；草稿 onChange 即存；scenePhase active → resync（内部走 syncHistory）；dictation.transcript 变化按 DictationLogic.joinDraft 并入草稿；空消息且加载中 → LoadingStateView。
+- **历史缓存**：fetchHistory 走 requestData 拿原始字节，最新一页成功即写 CacheStore；loadHistory 冷开（messages 为空）先渲染缓存页（turnActive/HITL 强制忽略——只有实时响应可置忙/挂确认），网络成功后照常合并覆盖；解码失败即静默忽略。抽屉打开时 cachedThreads 先填列表再刷新。
 - Markdown 块级渲染（MarkdownText.swift）：自研行解析器 → heading/paragraph/list/quote/table/code/rule 六块；块内 inline 用 `AttributedString(markdown:)`；代码块有复制按钮；**流式不完整降级**：未闭合围栏渲染为代码卡、残缺表格保持段落。
 
 ### 5.4 附件（AttachmentView，385 行）
@@ -212,7 +225,7 @@ ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中
 
 ## 6. 会话列表与线程
 
-- **ConversationsView**（542 行）：每行=专家+其线程聚合（最近活跃线程的预览/时间、未读总数、任一线程置顶则行置顶 pinnedThreadIds）。搜索本地过滤（专家名/线程标题）；下拉刷新；unreadRefreshToken onChange 重载；行重排用动画（identity=专家）。点行 → `open`：最近线程（无线程则 POST 新建）→ ChatRoute push。左滑标已读 / 长按看详情。
+- **ConversationsView**（542 行）：每行=专家+其线程聚合（最近活跃线程的预览/时间、未读总数、任一线程置顶则行置顶 pinnedThreadIds）。搜索本地过滤（专家名/线程标题）；下拉刷新；unreadRefreshToken onChange 重载；行重排用动画（identity=专家）。点行 → `open`：最近线程（无线程则 POST 新建）→ ChatRoute push。左滑标已读 / 长按看详情。**缓存优先**：loadFromCache 用 agents.mine + threads/preview 缓存离线渲染整页（无网络调用），网络成功后覆盖；线程/预览拉取失败各自回退缓存而非降级成空行；有缓存时加载不显示全屏 spinner。
 - **ThreadListView**（200 行）：聊天页历史线程 sheet（pinned→新近，切换/新建/置顶/删除，409 提示流式中不可删）。**已被 Chat 的右侧 ThreadDrawer 取代，当前无调用方，暂留备用。**
 - **其他页面手势**（swipeActions）：定时任务行 leading=立即运行/启停（allowsFullSwipe:false）、trailing=删除，contextMenu 同步启停；知识库文档 leading=重新索引、trailing=删除（canWrite），contextMenu 补删除；专家详情工具开关行 trailing=启用/停用（复用 toggleBinding 乐观更新+失败回滚）；设置页退出登录 trailing=退出（确认弹窗保留）、服务器地址 leading=复制地址（contextMenu 同步）。
 - **AgentDetailView**（282 行）：状态（state/lastError/渠道/cron 计数）、start/stop/reload（204）、tool-settings 开关（GET 形态感知 PUT 同形态写回）。

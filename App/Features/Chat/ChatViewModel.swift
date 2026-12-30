@@ -334,18 +334,28 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
-    /// Latest threads of this expert, for the thread switcher. Returns
-    /// nil and surfaces the failure through `errorMessage` (the
-    /// caller falls back to an empty list), so a network drop can
-    /// never masquerade as "这个专家没有历史对话".
+    /// Latest threads of this expert, for the thread switcher. The
+    /// raw bytes are cached on success; on failure nil is returned
+    /// and the error surfaces through `errorMessage` — the caller
+    /// decides whether to fall back to `cachedThreads()`.
     func fetchThreads() async -> [ThreadSummary]? {
         guard let api = session?.api else { return nil }
         let path = APIClient.agentPath(agent.agentId) + "/threads"
         do {
-            return try await api.send(
+            let data = try await api.requestData(
                 method: "GET", path: path,
                 query: [URLQueryItem(name: "limit", value: "50")]
             )
+            guard let threads = try? JSONDecoder().decode(
+                [ThreadSummary].self, from: data)
+            else {
+                throw APIError(
+                    status: 0, code: "DECODE",
+                    message: "服务器返回了无法识别的数据")
+            }
+            await CacheStore.shared.save(
+                key: CacheKey.threads(agentId: agent.agentId), data: data)
+            return threads
         } catch let error as APIError {
             errorMessage = error.displayMessage
             return nil
@@ -353,6 +363,17 @@ final class ChatViewModel: ObservableObject {
             errorMessage = error.localizedDescription
             return nil
         }
+    }
+
+    /// Cached thread list, decoded through the same pipeline. The
+    /// drawer shows this instantly while `fetchThreads` refreshes.
+    func cachedThreads() async -> [ThreadSummary]? {
+        guard let data = await CacheStore.shared.load(
+            key: CacheKey.threads(agentId: agent.agentId)),
+            let threads = try? JSONDecoder().decode(
+                [ThreadSummary].self, from: data)
+        else { return nil }
+        return threads
     }
 
     private func connectSocket() {
@@ -447,14 +468,29 @@ final class ChatViewModel: ObservableObject {
         // history_loading: the server is still projecting this thread;
         // poll with its hint (clamped) instead of showing an empty chat.
         for _ in 0..<20 {
-            let page: HistoryPage = try await api.send(
+            // Raw bytes (not `send`) so the newest page can be cached
+            // verbatim — reads then run through the same decoder.
+            let data = try await api.requestData(
                 method: "GET", path: historyPath,
                 query: [
                     URLQueryItem(name: "limit", value: String(Self.pageLimit)),
                     URLQueryItem(name: "offset", value: String(offset)),
                 ]
             )
+            guard let page = try? JSONDecoder().decode(
+                HistoryPage.self, from: data)
+            else {
+                throw APIError(
+                    status: 0, code: "DECODE",
+                    message: "服务器返回了无法识别的数据")
+            }
             if !page.historyLoading {
+                if offset == 0 {
+                    await CacheStore.shared.save(
+                        key: CacheKey.historyPage(
+                            agentId: agent.agentId, threadId: thread.threadId),
+                        data: data)
+                }
                 return page
             }
             let hintMs = page.historyRetryAfterMs ?? 1500
@@ -464,7 +500,27 @@ final class ChatViewModel: ObservableObject {
         throw APIError(status: 0, code: "HISTORY_LOADING", message: "历史记录加载超时，请重试。")
     }
 
+    /// The newest cached page, decoded the same way as the network
+    /// response. A contract change makes this nil — the cache is
+    /// ignored, never misread.
+    private func cachedNewestPage() async -> HistoryPage? {
+        guard let data = await CacheStore.shared.load(
+            key: CacheKey.historyPage(
+                agentId: agent.agentId, threadId: thread.threadId)),
+            let page = try? JSONDecoder().decode(
+                HistoryPage.self, from: data)
+        else { return nil }
+        return page
+    }
+
     func loadHistory() async {
+        // Cold open only: show the cached newest page instantly, then
+        // let the network refresh below replace it. Later refreshes
+        // (turn end, reconnect, foreground) already have messages and
+        // skip this.
+        if messages.isEmpty, let cached = await cachedNewestPage() {
+            applyNewestPage(cached, fromCache: true)
+        }
         isLoadingHistory = true
         defer { isLoadingHistory = false }
         do {
@@ -477,13 +533,17 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
-    private func applyNewestPage(_ page: HistoryPage) {
+    private func applyNewestPage(_ page: HistoryPage, fromCache: Bool = false) {
         loadedHistoryIDs = Set(page.messages.map { $0.stableID })
         let history = Self.displayMessages(from: page.messages)
+        // Cached pages can carry stale turn/HITL state — only the
+        // live response may mark the thread busy, keep a streaming
+        // bubble alive or raise a HITL.
+        let turnActive = fromCache ? false : page.turnActive
         // Merge, never wholesale-replace: local queued / sending /
         // failed bubbles and a live streaming bubble survive a
         // history refresh (turn end, reconnect, foreground).
-        let keepStreaming = page.turnActive || isBusy
+        let keepStreaming = turnActive || isBusy
         messages = Self.mergeNewest(
             history: history, local: messages, keepStreaming: keepStreaming
         )
@@ -493,11 +553,12 @@ final class ChatViewModel: ObservableObject {
         }
         hasMoreHistory = page.hasMore
         nextOffset = Self.pageLimit
-        if page.turnActive {
+        if turnActive {
             markBusyFromServer()
             ensureStreamingMessage()
         }
-        if let hitl = page.hitlPending, !hitl.pendingId.isEmpty,
+        if !fromCache,
+           let hitl = page.hitlPending, !hitl.pendingId.isEmpty,
            !answeredHitlIds.contains(hitl.pendingId) {
             pendingHitl = hitl
             isBusy = true

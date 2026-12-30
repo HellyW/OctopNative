@@ -204,28 +204,29 @@ struct ConversationsView: View {
     }
 
     private func load() async {
+        // Cache-first: the last successful list renders instantly,
+        // the network refresh below replaces it. Offline the cached
+        // rows keep the home screen informative.
+        await loadFromCache()
         guard let api = session.api else { return }
-        isLoading = true
+        isLoading = summaries.isEmpty
         defer { isLoading = false }
         do {
-            let agents: [AgentSummary] = try await api.send(
+            let data = try await api.requestData(
                 method: "GET", path: "/api/agents",
                 query: [URLQueryItem(name: "scope", value: "mine")]
             )
-            // Aggregate each expert's threads concurrently; a failing
-            // expert degrades to a bare row instead of failing the list.
-            var built: [ConversationSummary] = []
-            await withTaskGroup(of: ConversationSummary.self) { group in
-                for agent in agents {
-                    group.addTask { @MainActor in
-                        await Self.summarize(agent: agent, api: api)
-                    }
-                }
-                for await summary in group {
-                    built.append(summary)
-                }
+            guard let agents = try? JSONDecoder().decode(
+                [AgentSummary].self, from: data)
+            else {
+                throw APIError(
+                    status: 0, code: "DECODE",
+                    message: "服务器返回了无法识别的数据")
             }
-            summaries = Self.sorted(built)
+            await CacheStore.shared.save(
+                key: CacheKey.agentsMine, data: data)
+            summaries = Self.sorted(
+                await Self.summaries(agents: agents, api: api))
             errorMessage = nil
         } catch let error as APIError {
             if error.isUnauthorized || error.isUserDisabled {
@@ -236,6 +237,20 @@ struct ConversationsView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Offline render of the cached agent list — threads and previews
+    /// come from their own caches (`api == nil` skips every network
+    /// call), so the home screen never sits on a spinner over a
+    /// slow network.
+    private func loadFromCache() async {
+        guard summaries.isEmpty,
+              let data = await CacheStore.shared.load(key: CacheKey.agentsMine),
+              let agents = try? JSONDecoder().decode(
+                [AgentSummary].self, from: data)
+        else { return }
+        summaries = Self.sorted(
+            await Self.summaries(agents: agents, api: nil))
     }
 
     private static func sorted(
@@ -250,13 +265,32 @@ struct ConversationsView: View {
         }
     }
 
+    /// Aggregate each expert's threads concurrently; a failing expert
+    /// degrades to a bare row instead of failing the list. `api == nil`
+    /// renders entirely from caches (offline home screen).
     @MainActor
-    private static func summarize(agent: AgentSummary, api: APIClient) async -> ConversationSummary {
-        let threads: [ThreadSummary] = (try? await api.send(
-            method: "GET",
-            path: APIClient.agentPath(agent.agentId) + "/threads",
-            query: [URLQueryItem(name: "limit", value: "50")]
-        )) ?? []
+    private static func summaries(
+        agents: [AgentSummary], api: APIClient?
+    ) async -> [ConversationSummary] {
+        var built: [ConversationSummary] = []
+        await withTaskGroup(of: ConversationSummary.self) { group in
+            for agent in agents {
+                group.addTask { @MainActor in
+                    await summarize(agent: agent, api: api)
+                }
+            }
+            for await summary in group {
+                built.append(summary)
+            }
+        }
+        return built
+    }
+
+    @MainActor
+    private static func summarize(
+        agent: AgentSummary, api: APIClient?
+    ) async -> ConversationSummary {
+        let threads = await fetchThreads(agent: agent, api: api)
         let latest = threads.max {
             ($0.lastActive ?? .distantPast) < ($1.lastActive ?? .distantPast)
         }
@@ -267,7 +301,8 @@ struct ConversationsView: View {
 
         var preview = ""
         if let latest, latest.hasMessages {
-            preview = await lastMessagePreview(agent: agent, thread: latest, api: api)
+            preview = await lastMessagePreview(
+                agent: agent, thread: latest, api: api)
         }
         if preview.isEmpty {
             preview = latest?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -289,23 +324,85 @@ struct ConversationsView: View {
         )
     }
 
+    /// One expert's thread list: network first (raw bytes cached on
+    /// success), the cached list when the network is unavailable —
+    /// rows keep their previews and unread counts instead of
+    /// degrading to bare rows on a slow network.
+    @MainActor
+    private static func fetchThreads(
+        agent: AgentSummary, api: APIClient?
+    ) async -> [ThreadSummary] {
+        if let api {
+            do {
+                let data = try await api.requestData(
+                    method: "GET",
+                    path: APIClient.agentPath(agent.agentId) + "/threads",
+                    query: [URLQueryItem(name: "limit", value: "50")]
+                )
+                if let threads = try? JSONDecoder().decode(
+                    [ThreadSummary].self, from: data)
+                {
+                    await CacheStore.shared.save(
+                        key: CacheKey.threads(agentId: agent.agentId),
+                        data: data)
+                    return threads
+                }
+            } catch {
+                // Fall through to the cached list.
+            }
+        }
+        if let data = await CacheStore.shared.load(
+            key: CacheKey.threads(agentId: agent.agentId)),
+           let cached = try? JSONDecoder().decode(
+            [ThreadSummary].self, from: data)
+        {
+            return cached
+        }
+        return []
+    }
+
     /// Newest readable line of a thread, for the row preview. History
     /// pages are newest-first by offset, so limit=5 covers tool rows
-    /// sitting on top of the last text.
+    /// sitting on top of the last text. Cached bytes serve the
+    /// preview when the network is unavailable.
     @MainActor
     private static func lastMessagePreview(
-        agent: AgentSummary, thread: ThreadSummary, api: APIClient
+        agent: AgentSummary, thread: ThreadSummary, api: APIClient?
     ) async -> String {
-        let path = APIClient.threadPath(agentId: agent.agentId, threadId: thread.threadId) + "/history"
-        guard let page: HistoryPage = try? await api.send(
-            method: "GET", path: path,
-            query: [
-                URLQueryItem(name: "limit", value: "5"),
-                URLQueryItem(name: "offset", value: "0"),
-            ]
-        ) else {
-            return ""
+        let path = APIClient.threadPath(
+            agentId: agent.agentId, threadId: thread.threadId
+        ) + "/history"
+        let key = CacheKey.preview(
+            agentId: agent.agentId, threadId: thread.threadId)
+        if let api {
+            do {
+                let data = try await api.requestData(
+                    method: "GET", path: path,
+                    query: [
+                        URLQueryItem(name: "limit", value: "5"),
+                        URLQueryItem(name: "offset", value: "0"),
+                    ]
+                )
+                if let page = try? JSONDecoder().decode(
+                    HistoryPage.self, from: data)
+                {
+                    await CacheStore.shared.save(key: key, data: data)
+                    return newestText(page)
+                }
+            } catch {
+                // Fall through to the cached preview.
+            }
         }
+        if let data = await CacheStore.shared.load(key: key),
+           let page = try? JSONDecoder().decode(
+            HistoryPage.self, from: data)
+        {
+            return newestText(page)
+        }
+        return ""
+    }
+
+    private static func newestText(_ page: HistoryPage) -> String {
         for message in page.messages.reversed() {
             let text = message.readableText
                 .trimmingCharacters(in: .whitespacesAndNewlines)

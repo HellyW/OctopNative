@@ -808,12 +808,18 @@ private struct ChatContentView: View {
     }
 
     private func loadDrawerThreads() async {
+        // Instant stale data from the cache, then the network
+        // refresh replaces it. On refresh failure the cached rows
+        // stay (fetchThreads already reported the error).
+        if drawerThreads.isEmpty,
+           let cached = await viewModel.cachedThreads() {
+            drawerThreads = cached
+        }
         isDrawerLoading = true
         defer { isDrawerLoading = false }
-        // fetchThreads already reported a failure through the
-        // view model's error alert; the list just falls back to
-        // empty so the drawer stays usable.
-        drawerThreads = await viewModel.fetchThreads() ?? []
+        if let fresh = await viewModel.fetchThreads() {
+            drawerThreads = fresh
+        }
     }
 
     /// One fresh empty thread, then switch. Failure surfaces through

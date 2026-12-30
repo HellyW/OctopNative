@@ -261,6 +261,9 @@ final class AppSession: ObservableObject {
         KeychainStore.delete(.accessToken)
         KeychainStore.delete(.cachedUser)
         api = nil
+        // Cached conversations are this user's data; they never
+        // outlive the sign-out.
+        Task { await CacheStore.shared.removeAll() }
         user = nil
         // baseURL / username stay in the Keychain to prefill the form.
     }
