@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 「设置」tab: account, knowledge bases, scheduled tasks, usage,
 /// voice, server, sign out, about. Everything beyond the conversation
@@ -71,6 +72,21 @@ struct SettingsView: View {
                                 dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                             .truncationMode(.middle)
                     }
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        Button {
+                            copyServerAddress()
+                        } label: {
+                            Label("复制地址", systemImage: "doc.on.doc")
+                        }
+                        .tint(Theme.accent)
+                    }
+                    .contextMenu {
+                        Button {
+                            copyServerAddress()
+                        } label: {
+                            Label("复制地址", systemImage: "doc.on.doc")
+                        }
+                    }
                     LabeledContent("状态", value: session.api == nil ? "未连接" : "已登录")
                 }
 
@@ -102,6 +118,13 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.pressable)
                     .disabled(isLoggingOut)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            showingLogoutConfirm = true
+                        } label: {
+                            Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    }
                     .animation(
                         Theme.quick(reduceMotion: reduceMotion),
                         value: isLoggingOut
@@ -222,6 +245,12 @@ struct SettingsView: View {
                 .opacity(state.isGreyed ? 0.75 : 1.0)
             }
         }
+    }
+
+    private func copyServerAddress() {
+        guard let urlString = session.baseURL?.absoluteString else { return }
+        UIPasteboard.general.string = urlString
+        Haptics.success()
     }
 
     static var versionText: String {

@@ -53,6 +53,26 @@ struct CronListView: View {
                 } else {
                     ForEach(jobs) { job in
                         jobRow(job)
+                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                Button {
+                                    Haptics.light()
+                                    Task { await runNow(job) }
+                                } label: {
+                                    Label("立即运行", systemImage: "play.fill")
+                                }
+                                .tint(Theme.accent)
+                                Button {
+                                    Haptics.selection()
+                                    Task { await setEnabled(job, enabled: !job.enabled) }
+                                } label: {
+                                    Label(
+                                        job.enabled ? "停用" : "启用",
+                                        systemImage: job.enabled
+                                            ? "pause.circle" : "play.circle"
+                                    )
+                                }
+                                .tint(Theme.warning)
+                            }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     Haptics.warning()
@@ -67,6 +87,16 @@ struct CronListView: View {
                                     Task { await runNow(job) }
                                 } label: {
                                     Label("立即运行", systemImage: "play.fill")
+                                }
+                                Button {
+                                    Haptics.selection()
+                                    Task { await setEnabled(job, enabled: !job.enabled) }
+                                } label: {
+                                    Label(
+                                        job.enabled ? "停用" : "启用",
+                                        systemImage: job.enabled
+                                            ? "pause.circle" : "play.circle"
+                                    )
                                 }
                                 Button(role: .destructive) {
                                     Haptics.warning()

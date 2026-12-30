@@ -284,6 +284,17 @@ struct KnowledgeDocumentsView: View {
                 Section {
                     ForEach(documents) { document in
                         row(document)
+                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                if canWrite && !document.isDir {
+                                    Button {
+                                        Haptics.light()
+                                        Task { await reindex(document) }
+                                    } label: {
+                                        Label("重新索引", systemImage: "arrow.clockwise")
+                                    }
+                                    .tint(Theme.accent)
+                                }
+                            }
                             .swipeActions(edge: .trailing) {
                                 if canWrite {
                                     Button(role: .destructive) {
@@ -301,6 +312,14 @@ struct KnowledgeDocumentsView: View {
                                         Task { await reindex(document) }
                                     } label: {
                                         Label("重新索引", systemImage: "arrow.clockwise")
+                                    }
+                                }
+                                if canWrite {
+                                    Button(role: .destructive) {
+                                        Haptics.warning()
+                                        Task { await delete(document) }
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
                                     }
                                 }
                             }

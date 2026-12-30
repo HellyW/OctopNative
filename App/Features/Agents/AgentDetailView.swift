@@ -93,6 +93,18 @@ struct AgentDetailView: View {
                     } else {
                         ForEach(toolSettings.toggles) { toggle in
                             Toggle(toggle.name, isOn: toggleBinding(toggle.name))
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button {
+                                        setTool(toggle.name, enabled: !toggle.enabled)
+                                    } label: {
+                                        Label(
+                                            toggle.enabled ? "停用" : "启用",
+                                            systemImage: toggle.enabled
+                                                ? "pause.circle" : "play.circle"
+                                        )
+                                    }
+                                    .tint(toggle.enabled ? Theme.warning : Theme.success)
+                                }
                         }
                     }
                 } else if isLoading {
@@ -178,6 +190,13 @@ struct AgentDetailView: View {
         }
         .buttonStyle(.secondaryAction)
         .disabled(busyAction != nil)
+    }
+
+    /// Shared by the Toggle row and the swipe action: optimistic
+    /// update, then save with revert on failure.
+    private func setTool(_ name: String, enabled: Bool) {
+        Haptics.selection()
+        toggleBinding(name).wrappedValue = enabled
     }
 
     private func toggleBinding(_ name: String) -> Binding<Bool> {
