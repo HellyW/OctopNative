@@ -1,262 +1,243 @@
 import Foundation
+import OSLog
 import SQLite3
 
-/// Key builders for every cached payload. One place so writers and
-/// readers can never disagree about scope — a key change plus
-/// `removePrefix` is the whole migration story.
-///
-/// Every key embeds `scope` (server host + account name, see
-/// `AppSession.cacheScope`): cached conversations are isolated per
-/// login **by construction**, so even a write that races a sign-out
-/// can never surface under another account. A key change plus
-/// `removePrefix` is the whole migration story.
+/// Encode each component separately: dots in IDs are data, not separators.
 enum CacheKey {
-    /// Newest history page of one thread — raw server JSON bytes.
-    static func historyPage(scope: String, agentId: String, threadId: String) -> String {
-        "v1.history." + scope + "." + agentId + "." + threadId
+    private static func component(_ value: String) -> String {
+        Data(value.utf8).base64EncodedString()
     }
 
-    /// One expert's thread list — raw server JSON bytes.
-    static func threads(scope: String, agentId: String) -> String {
-        "v1.threads." + scope + "." + agentId
+    static func scope(server: String, userID: String, username: String) -> String {
+        let identity = userID.isEmpty ? "name:" + username : "id:" + userID
+        return component(server) + "." + component(identity)
     }
 
-    /// Small (limit 5) history page used for the conversation-row
-    /// preview — raw server JSON bytes.
-    static func preview(scope: String, agentId: String, threadId: String) -> String {
-        "v1.preview." + scope + "." + agentId + "." + threadId
+    static let agentsMine = "agents.mine"
+
+    static func threads(agentId: String) -> String {
+        "threads." + component(agentId)
     }
 
-    /// `/api/agents?scope=mine` — raw server JSON bytes.
-    static func agentsMine(scope: String) -> String {
-        "v1.agents.mine." + scope
+    static func historyPage(agentId: String, threadId: String) -> String {
+        "history." + component(agentId) + "." + component(threadId)
+    }
+
+    static func preview(agentId: String, threadId: String) -> String {
+        "preview." + component(agentId) + "." + component(threadId)
     }
 }
 
-/// Local cache over the system SQLite3 library (no third-party
-/// dependency): a key-value blob store for raw server JSON. Caching
-/// the wire bytes — not decoded models — means every read runs
-/// through the exact same decode pipeline as the network, so a
-/// contract change simply makes the cache undecodable and it is
-/// ignored, never misinterpreted.
-///
-/// Slow-network contract: callers render cached data first and let
-/// the network refresh replace it. A failure with cache present
-/// keeps the screen informative; with no cache it degrades to the
-/// existing error paths.
-///
-/// Failure safety: if the database cannot be opened the store
-/// degrades to an in-memory dictionary for this process — a cache
-/// must never take the app down with it.
+/// A login owns one actor. Old requests retain the departing actor, not a
+/// reference to the next account. Invalidation and deletion run in one turn.
 actor CacheStore {
-    static let shared = CacheStore()
-
+    private static let logger = Logger(subsystem: "com.hellyw.octopnative", category: "CacheStore")
+    private static let busyTimeoutMS: Int32 = 2_000
+    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private let databaseURL: URL?
+    nonisolated let scope: String
     private var db: OpaquePointer?
-    private var isOpen = false
     private var openFailed = false
+    private var invalidated = false
     private var memoryFallback: [String: Data] = [:]
 
-    /// `nil` uses the default location (Application Support).
-    init(databaseURL: URL? = nil) {
+    init(databaseURL: URL? = nil, scope: String) {
         self.databaseURL = databaseURL
+        self.scope = scope
     }
 
     deinit {
-        if let db {
-            sqlite3_close_v2(db)
-        }
+        if let db { sqlite3_close_v2(db) }
     }
 
-    // MARK: - Public API
-
-    func save(_ key: String, data: Data) {
+    @discardableResult
+    func save(key: String, data: Data) -> Bool {
+        guard !invalidated, !Task.isCancelled else { return false }
         guard ensureOpen() else {
             memoryFallback[key] = data
-            return
+            return true
         }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(
-            db, "INSERT OR REPLACE INTO cache(key, payload, updated_at) VALUES(?1, ?2, ?3)",
-            -1, &statement, nil) == SQLITE_OK
-        else { return }
+        guard let length = Int32(exactly: data.count) else {
+            return failure("size", code: SQLITE_TOOBIG)
+        }
+        let sql = "INSERT OR REPLACE INTO cache_v2(scope, key, payload) VALUES(?1, ?2, ?3)"
+        guard let statement = prepare(sql, key: key) else { return false }
         defer { sqlite3_finalize(statement) }
-        let now = Date().timeIntervalSince1970
-        sqlite3_bind_text(statement, 1, key, -1, SQLITE_TRANSIENT)
-        data.withUnsafeBytes { raw in
-            _ = sqlite3_bind_blob(
-                statement, 2, raw.baseAddress,
-                Int32(raw.count), SQLITE_TRANSIENT)
+        let result: Int32
+        if data.isEmpty {
+            // A nil pointer passed to bind_blob would bind SQL NULL.
+            result = sqlite3_bind_zeroblob(statement, 3, 0)
+        } else {
+            result = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                sqlite3_bind_blob(statement, 3, raw.baseAddress, length, Self.transient)
+            }
         }
-        sqlite3_bind_double(statement, 3, now)
-        _ = sqlite3_step(statement)
+        guard result == SQLITE_OK else { return failure("bind payload", code: result) }
+        return execute(statement, operation: "save")
     }
 
-    func load(_ key: String) -> Data? {
-        guard ensureOpen() else {
-            return memoryFallback[key]
-        }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(
-            db, "SELECT payload FROM cache WHERE key = ?1", -1,
-            &statement, nil) == SQLITE_OK
-        else { return nil }
+    func load(key: String) -> Data? {
+        guard !invalidated else { return nil }
+        guard ensureOpen() else { return memoryFallback[key] }
+        let sql = "SELECT payload FROM cache_v2 WHERE scope = ?1 AND key = ?2"
+        guard let statement = prepare(sql, key: key) else { return nil }
         defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, key, -1, SQLITE_TRANSIENT)
-        // sqlite3_column_blob returns NULL for a zero-length blob —
-        // check the column type so an empty payload is a hit, not a
-        // cache miss.
-        guard sqlite3_step(statement) == SQLITE_ROW,
-              sqlite3_column_type(statement, 0) == SQLITE_BLOB
-        else { return nil }
+        let result = sqlite3_step(statement)
+        if result == SQLITE_DONE { return nil }
+        guard result == SQLITE_ROW else {
+            failure("read", code: result)
+            return nil
+        }
+        guard sqlite3_column_type(statement, 0) == SQLITE_BLOB else { return nil }
         let count = Int(sqlite3_column_bytes(statement, 0))
-        guard count > 0, let blob = sqlite3_column_blob(statement, 0)
-        else { return Data() }
+        if count == 0 { return Data() }
+        guard let blob = sqlite3_column_blob(statement, 0) else {
+            failure("read payload", code: sqlite3_errcode(db))
+            return nil
+        }
         return Data(bytes: blob, count: count)
     }
 
-    func remove(_ key: String) {
+    @discardableResult
+    func remove(_ key: String) -> Bool {
+        guard !invalidated else { return false }
         guard ensureOpen() else {
             memoryFallback.removeValue(forKey: key)
-            return
+            return true
         }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(
-            db, "DELETE FROM cache WHERE key = ?1", -1,
-            &statement, nil) == SQLITE_OK
-        else { return }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, key, -1, SQLITE_TRANSIENT)
-        _ = sqlite3_step(statement)
+        return delete("DELETE FROM cache_v2 WHERE scope = ?1 AND key = ?2", key: key)
     }
 
-    /// Removes every key starting with `prefix`. LIKE wildcards in
-    /// the prefix are escaped, so ids containing % or _ match
-    /// literally.
-    func removePrefix(_ prefix: String) {
+    @discardableResult
+    func removePrefix(_ prefix: String) -> Bool {
+        guard !invalidated else { return false }
         guard ensureOpen() else {
-            memoryFallback = memoryFallback.filter {
-                !$0.key.hasPrefix(prefix)
-            }
-            return
+            memoryFallback = memoryFallback.filter { !$0.key.hasPrefix(prefix) }
+            return true
         }
-        var statement: OpaquePointer?
-        let pattern = Self.likeEscaped(prefix) + "%"
-        guard sqlite3_prepare_v2(
-            db, "DELETE FROM cache WHERE key LIKE ?1 ESCAPE '\\'", -1,
-            &statement, nil) == SQLITE_OK
-        else { return }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, pattern, -1, SQLITE_TRANSIENT)
-        _ = sqlite3_step(statement)
+        // LIKE would match other case variants of an ID, even with escaping.
+        return delete(
+            "DELETE FROM cache_v2 WHERE scope = ?1 AND substr(key, 1, length(?2)) = ?2",
+            key: prefix)
     }
 
-    func removeAll() {
+    /// Settings clears only the signed-in user's entries, just like logout.
+    @discardableResult
+    func removeAll() -> Bool {
+        guard !invalidated else { return false }
         guard ensureOpen() else {
             memoryFallback.removeAll()
-            return
+            // The memory cache is gone but we could not clear the disk.
+            return false
         }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(
-            db, "DELETE FROM cache", -1, &statement, nil) == SQLITE_OK
-        else { return }
-        defer { sqlite3_finalize(statement) }
-        _ = sqlite3_step(statement)
+        return delete("DELETE FROM cache_v2 WHERE scope = ?1")
     }
 
-    /// Total payload bytes currently stored, for the settings row.
-    func totalBytes() -> Int {
+    @discardableResult
+    func invalidate() -> Bool {
+        guard !invalidated else { return false }
+        let cleared = removeAll()
+        invalidated = true
+        return cleared
+    }
+
+    /// A failed query is not an empty cache.
+    func totalBytes() -> Int? {
+        guard !invalidated else { return nil }
         guard ensureOpen() else {
             return memoryFallback.values.reduce(0) { $0 + $1.count }
         }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(
-            db, "SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM cache",
-            -1, &statement, nil) == SQLITE_OK
-        else { return 0 }
+        let sql = "SELECT COALESCE(SUM(length(payload)), 0) FROM cache_v2 WHERE scope = ?1"
+        guard let statement = prepare(sql) else { return nil }
         defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        let result = sqlite3_step(statement)
+        guard result == SQLITE_ROW else {
+            failure("size", code: result)
+            return nil
+        }
         return Int(sqlite3_column_int64(statement, 0))
     }
 
-    // MARK: - Database lifecycle
+    private func prepare(_ sql: String, key: String? = nil) -> OpaquePointer? {
+        var statement: OpaquePointer?
+        let result = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard result == SQLITE_OK, let statement else {
+            failure("prepare", code: result)
+            return nil
+        }
+        var binding = sqlite3_bind_text(statement, 1, scope, -1, Self.transient)
+        if binding == SQLITE_OK, let key {
+            binding = sqlite3_bind_text(statement, 2, key, -1, Self.transient)
+        }
+        guard binding == SQLITE_OK else {
+            sqlite3_finalize(statement)
+            failure("bind key", code: binding)
+            return nil
+        }
+        return statement
+    }
 
-    /// Opens (once) and reports whether SQLite is usable; the actor
-    /// serializes access so the lazy open is race-free.
+    private func delete(_ sql: String, key: String? = nil) -> Bool {
+        guard let statement = prepare(sql, key: key) else { return false }
+        defer { sqlite3_finalize(statement) }
+        return execute(statement, operation: "delete")
+    }
+
+    private func execute(_ statement: OpaquePointer, operation: String) -> Bool {
+        let result = sqlite3_step(statement)
+        return result == SQLITE_DONE || failure(operation, code: result)
+    }
+
+    /// Never log a server, username, key, or message body.
+    @discardableResult
+    private func failure(_ operation: String, code: Int32) -> Bool {
+        Self.logger.error("Cache \(operation, privacy: .public) failed (code \(code))")
+        return false
+    }
+
     private func ensureOpen() -> Bool {
-        if isOpen { return true }
+        if db != nil { return true }
         if openFailed { return false }
         openFailed = !openDatabase()
-        isOpen = !openFailed
-        return isOpen
+        return !openFailed
     }
 
     private func openDatabase() -> Bool {
-        let url = resolvedDatabaseURL
+        let directory = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+        ).first ?? FileManager.default.temporaryDirectory
+        let url = databaseURL ?? directory.appendingPathComponent("OctopCache.sqlite3")
         do {
-            let directory = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(
-                at: directory, withIntermediateDirectories: true)
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         } catch {
-            return false
+            return failure("create directory", code: SQLITE_CANTOPEN)
         }
-        guard sqlite3_open_v2(
-            url.path, &db,
-            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-            nil) == SQLITE_OK, let db
-        else {
-            if let db { sqlite3_close_v2(db) }
-            self.db = nil
-            return false
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let result = sqlite3_open_v2(url.path, &handle, flags, nil)
+        guard result == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close_v2(handle) }
+            return failure("open", code: result)
         }
-        // WAL keeps readers cheap and a crash from corrupting the
-        // store; a short busy timeout avoids rare lock errors.
-        sqlite3_busy_timeout(db, 2_000)
-        _ = sqlite3_exec(
-            db, "PRAGMA journal_mode=WAL;", nil, nil, nil)
-        guard sqlite3_exec(
-            db,
-            """
-            CREATE TABLE IF NOT EXISTS cache(
-                key TEXT PRIMARY KEY,
+        sqlite3_busy_timeout(handle, Self.busyTimeoutMS)
+        // Legacy host|username keys cannot distinguish servers sharing a
+        // host. Never attribute those snapshots to a new login.
+        let setup = """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS cache_v2(
+                scope TEXT NOT NULL,
+                key TEXT NOT NULL,
                 payload BLOB NOT NULL,
-                updated_at REAL NOT NULL
+                PRIMARY KEY(scope, key)
             ) WITHOUT ROWID;
-            """,
-            nil, nil, nil) == SQLITE_OK
-        else {
-            sqlite3_close_v2(db)
-            self.db = nil
-            return false
+            """
+        let status = sqlite3_exec(handle, setup, nil, nil, nil)
+        guard status == SQLITE_OK else {
+            sqlite3_close_v2(handle)
+            return failure("setup", code: status)
         }
+        db = handle
         return true
     }
-
-    private var resolvedDatabaseURL: URL {
-        if let databaseURL { return databaseURL }
-        let support = FileManager.default.urls(
-            for: .applicationSupportDirectory, in: .userDomainMask
-        ).first
-            ?? FileManager.default.temporaryDirectory
-        return support.appendingPathComponent("OctopCache.sqlite3")
-    }
-
-    /// Escapes LIKE wildcards so `removePrefix` matches ids literally.
-    private static func likeEscaped(_ text: String) -> String {
-        var escaped = ""
-        for character in text {
-            switch character {
-            case "\\", "%", "_":
-                escaped.append("\\")
-            default:
-                break
-            }
-            escaped.append(character)
-        }
-        return escaped
-    }
 }
-
-/// Opaque pointer constant telling SQLite to copy bound values.
-private let SQLITE_TRANSIENT = unsafeBitCast(
-    -1, to: sqlite3_destructor_type.self)

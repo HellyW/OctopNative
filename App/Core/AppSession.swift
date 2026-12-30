@@ -46,14 +46,24 @@ final class AppSession: ObservableObject {
         KeychainStore.load(.username) ?? ""
     }
 
-    /// Cache namespace per server + account. Cache keys embed this,
-    /// so one account's cached conversations can never surface under
-    /// another login — isolation holds by construction, even if a
-    /// write racing a sign-out lands after the store was cleared.
-    var cacheScope: String {
-        let host = baseURL?.host ?? "unknown"
-        let account = user?.username ?? "unknown"
-        return host + "|" + account
+    /// The API client and cache belong to one login, never to the device.
+    private(set) var cache: CacheStore?
+
+    private func makeCache() -> CacheStore? {
+        guard let baseURL, let user, !user.id.isEmpty || !user.username.isEmpty else { return nil }
+        return CacheStore(scope: CacheKey.scope(
+            server: baseURL.absoluteString, userID: user.id, username: user.username))
+    }
+
+    private func enterSignedInState() {
+        guard let cache = makeCache() else {
+            api = nil
+            state = .signedOut
+            return
+        }
+        self.cache = cache
+        state = .signedIn
+        startNotifications()
     }
 
     init() {
@@ -77,21 +87,12 @@ final class AppSession: ObservableObject {
             let me: OctopUser = try await client.send(method: "GET", path: "/api/auth/me")
             user = me
             cacheUser(me)
-            state = .signedIn
-            startNotifications()
-        } catch let error as APIError {
-            if error.isUnauthorized || error.isUserDisabled {
-                clearCredentials()
-                state = .signedOut
-            } else if user != nil {
-                // Offline / server error: keep the session on cached profile.
-                state = .signedIn
-                startNotifications()
-            } else {
-                state = .signedOut
-            }
+            enterSignedInState()
+        } catch let error as APIError where error.isUnauthorized || error.isUserDisabled {
+            await clearCredentials()
         } catch {
-            state = user != nil ? .signedIn : .signedOut
+            // Keep the cached profile on transient network/server errors.
+            enterSignedInState()
         }
     }
 
@@ -204,8 +205,7 @@ final class AppSession: ObservableObject {
         api = makeClient(base: base, token: token)
         baseURL = base
         self.user = user
-        state = .signedIn
-        startNotifications()
+        enterSignedInState()
     }
 
     // MARK: - Notifications session socket
@@ -256,29 +256,29 @@ final class AppSession: ObservableObject {
         if let api {
             try? await api.sendVoid(method: "POST", path: "/api/auth/logout")
         }
-        clearCredentials()
-        state = .signedOut
+        await clearCredentials()
     }
 
     /// Local sign-out after a 401 seen by a feature screen.
-    func handleUnauthorized() {
-        clearCredentials()
-        state = .signedOut
+    func handleUnauthorized() async {
+        await clearCredentials()
     }
 
-    private func clearCredentials() {
+    private func clearCredentials() async {
         stopNotifications()
         KeychainStore.delete(.accessToken)
         KeychainStore.delete(.cachedUser)
         api = nil
-        // Cached conversations are this user's data; they never
-        // outlive the sign-out. Writers racing this clear are
-        // doubly safe: view-teardown cancels their tasks (every save
-        // site checks Task.isCancelled) and the keys embed
-        // cacheScope, so even a surviving write can only land in the
-        // departing account's own namespace.
-        Task { await CacheStore.shared.removeAll() }
+        // Invalidate the departing login's actor: the atomic clear
+        // also flips it closed, so writes captured before the switch
+        // (old chat pages, in-flight list loads) can never land in
+        // the database afterwards. Other accounts' scopes are
+        // untouched — the deletion targets this scope's rows only.
+        let departingCache = cache
+        cache = nil
         user = nil
+        await departingCache?.invalidate()
+        state = .signedOut
         // baseURL / username stay in the Keychain to prefill the form.
     }
 
@@ -286,7 +286,11 @@ final class AppSession: ObservableObject {
 
     private func makeClient(base: URL, token: String) -> APIClient {
         let client = APIClient(baseURL: base, token: token)
-        client.onTokenRenewed = { renewed in
+        // Only the current login's client may persist a renewed
+        // token; a stray request on a replaced client must not
+        // overwrite the new account's Keychain entry.
+        client.onTokenRenewed = { [weak self, weak client] renewed in
+            guard let self, self.api === client else { return }
             KeychainStore.save(renewed, for: .accessToken)
         }
         return client

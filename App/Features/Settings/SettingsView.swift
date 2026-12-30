@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var isLoggingOut = false
     @State private var capabilityTick = 0
     @State private var cacheSizeText = "—"
+    @State private var cacheError: String?
 
     var body: some View {
         NavigationStack {
@@ -24,7 +25,7 @@ struct SettingsView: View {
                                 session.api?.absoluteURL(
                                     serverRelativePath: $0)
                             },
-                            size: 52,
+                            size: 44,
                             cornerRadius: Theme.radiusM
                         )
                         VStack(alignment: .leading, spacing: Theme.spacingXS) {
@@ -40,6 +41,11 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, Theme.spacingXS)
                 }
+                .listRowInsets(EdgeInsets(
+                    top: Theme.spacingS,
+                    leading: Theme.screenMargin,
+                    bottom: Theme.spacingS,
+                    trailing: Theme.screenMargin))
 
                 Section {
                     settingsLink("账号与偏好", systemImage: "person.crop.circle") {
@@ -148,6 +154,8 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .listSectionSpacing(.compact)
+            .errorAlert($cacheError)
             .task {
                 cacheSizeText = await cacheSizeLabel()
             }
@@ -207,8 +215,7 @@ struct SettingsView: View {
             HStack(spacing: Theme.spacingM) {
                 SettingsIconTile(
                     systemImage: systemImage,
-                    tint: state == .unsupported
-                        ? Theme.textTertiary : Theme.accent)
+                    isMuted: state == .unsupported)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(capability.title)
                         .foregroundStyle(
@@ -239,8 +246,7 @@ struct SettingsView: View {
                 HStack(spacing: Theme.spacingM) {
                     SettingsIconTile(
                         systemImage: "apps.iphone",
-                        tint: state == .supported
-                            ? Theme.accent : Theme.textTertiary)
+                        isMuted: state != .supported)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("连接应用")
                             .foregroundStyle(
@@ -272,17 +278,22 @@ struct SettingsView: View {
         Haptics.success()
     }
 
-    /// Cache size for the settings row; the fallback text keeps the
-    /// row usable when the store cannot be opened.
     private func cacheSizeLabel() async -> String {
-        let bytes = await CacheStore.shared.totalBytes()
+        guard let bytes = await session.cache?.totalBytes() else { return "暂不可用" }
         return ByteSizeText.string(bytes) ?? "0 B"
     }
 
     private func clearCache() async {
-        await CacheStore.shared.removeAll()
-        Haptics.success()
+        guard let cache = session.cache else { return }
+        let cleared = await cache.removeAll()
+        guard session.cache === cache else { return }
         cacheSizeText = await cacheSizeLabel()
+        if cleared {
+            Haptics.success()
+        } else {
+            cacheError = "未能清除本地缓存，请稍后重试。"
+            Haptics.error()
+        }
     }
 
     static var versionText: String {

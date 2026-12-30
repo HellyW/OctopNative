@@ -207,9 +207,9 @@ struct ConversationsView: View {
         // Cache-first: the last successful list renders instantly,
         // the network refresh below replaces it. Offline the cached
         // rows keep the home screen informative.
-        let scope = session.cacheScope
-        await loadFromCache(scope: scope)
-        guard let api = session.api else { return }
+        guard let api = session.api, let cache = session.cache else { return }
+        await loadFromCache(cache: cache)
+        guard !Task.isCancelled, session.api === api else { return }
         isLoading = summaries.isEmpty
         defer { isLoading = false }
         do {
@@ -224,16 +224,16 @@ struct ConversationsView: View {
                     status: 0, code: "DECODE",
                     message: "服务器返回了无法识别的数据")
             }
-            if !Task.isCancelled {
-                await CacheStore.shared.save(
-                    key: CacheKey.agentsMine(scope: scope), data: data)
-            }
-            summaries = Self.sorted(
-                await Self.summaries(agents: agents, api: api, scope: scope))
+            guard !Task.isCancelled, session.api === api else { return }
+            await cache.save(key: CacheKey.agentsMine, data: data)
+            let updated = await Self.summaries(agents: agents, api: api, cache: cache)
+            guard !Task.isCancelled, session.api === api else { return }
+            summaries = Self.sorted(updated)
             errorMessage = nil
         } catch let error as APIError {
+            guard !Task.isCancelled, session.api === api else { return }
             if error.isUnauthorized || error.isUserDisabled {
-                session.handleUnauthorized()
+                await session.handleUnauthorized()
             } else {
                 errorMessage = error.displayMessage
             }
@@ -246,15 +246,14 @@ struct ConversationsView: View {
     /// come from their own caches (`api == nil` skips every network
     /// call), so the home screen never sits on a spinner over a
     /// slow network.
-    private func loadFromCache(scope: String) async {
+    private func loadFromCache(cache: CacheStore) async {
         guard summaries.isEmpty,
-              let data = await CacheStore.shared.load(
-                key: CacheKey.agentsMine(scope: scope)),
-              let agents = try? JSONDecoder().decode(
-                [AgentSummary].self, from: data)
+              let data = await cache.load(key: CacheKey.agentsMine),
+              let agents = try? JSONDecoder().decode([AgentSummary].self, from: data)
         else { return }
-        summaries = Self.sorted(
-            await Self.summaries(agents: agents, api: nil, scope: scope))
+        let cached = await Self.summaries(agents: agents, api: nil, cache: cache)
+        guard !Task.isCancelled, session.cache === cache, summaries.isEmpty else { return }
+        summaries = Self.sorted(cached)
     }
 
     private static func sorted(
@@ -272,19 +271,38 @@ struct ConversationsView: View {
     /// Aggregate each expert's threads concurrently; a failing expert
     /// degrades to a bare row instead of failing the list. `api == nil`
     /// renders entirely from caches (offline home screen).
+    ///
+    /// Burst guard: each agent costs up to two requests (threads +
+    /// preview). Self-hosted servers sit behind home bandwidth or
+    /// frp tunnels and choke on bursts — with more than a handful of
+    /// experts the queued requests used to run into the request
+    /// timeout and surface as random "network" failures. Keep a
+    /// small window of agents in flight instead.
     @MainActor
     private static func summaries(
-        agents: [AgentSummary], api: APIClient?, scope: String
+        agents: [AgentSummary], api: APIClient?, cache: CacheStore
     ) async -> [ConversationSummary] {
+        let window = 3
         var built: [ConversationSummary] = []
         await withTaskGroup(of: ConversationSummary.self) { group in
-            for agent in agents {
-                group.addTask { @MainActor in
-                    await summarize(agent: agent, api: api, scope: scope)
+            var iterator = agents.makeIterator()
+            var inFlight = 0
+            func enqueueNext() {
+                while inFlight < window, let agent = iterator.next() {
+                    inFlight += 1
+                    group.addTask { @MainActor in
+                        await summarize(agent: agent, api: api, cache: cache)
+                    }
                 }
             }
+            enqueueNext()
             for await summary in group {
                 built.append(summary)
+                inFlight -= 1
+                // Teardown (sign-out / view gone): stop feeding the
+                // group; its scope exit cancels the children.
+                guard !Task.isCancelled else { break }
+                enqueueNext()
             }
         }
         return built
@@ -292,10 +310,10 @@ struct ConversationsView: View {
 
     @MainActor
     private static func summarize(
-        agent: AgentSummary, api: APIClient?, scope: String
+        agent: AgentSummary, api: APIClient?, cache: CacheStore
     ) async -> ConversationSummary {
         let threads = await fetchThreads(
-            agent: agent, api: api, scope: scope)
+            agent: agent, api: api, cache: cache)
         let latest = threads.max {
             ($0.lastActive ?? .distantPast) < ($1.lastActive ?? .distantPast)
         }
@@ -307,7 +325,7 @@ struct ConversationsView: View {
         var preview = ""
         if let latest, latest.hasMessages {
             preview = await lastMessagePreview(
-                agent: agent, thread: latest, api: api, scope: scope)
+                agent: agent, thread: latest, api: api, cache: cache)
         }
         if preview.isEmpty {
             preview = latest?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -335,7 +353,7 @@ struct ConversationsView: View {
     /// degrading to bare rows on a slow network.
     @MainActor
     private static func fetchThreads(
-        agent: AgentSummary, api: APIClient?, scope: String
+        agent: AgentSummary, api: APIClient?, cache: CacheStore
     ) async -> [ThreadSummary] {
         if let api {
             do {
@@ -348,11 +366,12 @@ struct ConversationsView: View {
                     [ThreadSummary].self, from: data)
                 {
                     // Cancelled group child (sign-out teardown): skip
-                    // the write, see ChatViewModel.fetchHistory.
+                    // the write, see ChatViewModel.fetchHistory. The
+                    // departing actor rejects the write itself once
+                    // invalidated.
                     if !Task.isCancelled {
-                        await CacheStore.shared.save(
-                            key: CacheKey.threads(
-                                scope: scope, agentId: agent.agentId),
+                        await cache.save(
+                            key: CacheKey.threads(agentId: agent.agentId),
                             data: data)
                     }
                     return threads
@@ -361,8 +380,8 @@ struct ConversationsView: View {
                 // Fall through to the cached list.
             }
         }
-        if let data = await CacheStore.shared.load(
-            key: CacheKey.threads(scope: scope, agentId: agent.agentId)),
+        if let data = await cache.load(
+            key: CacheKey.threads(agentId: agent.agentId)),
            let cached = try? JSONDecoder().decode(
             [ThreadSummary].self, from: data)
         {
@@ -378,13 +397,13 @@ struct ConversationsView: View {
     @MainActor
     private static func lastMessagePreview(
         agent: AgentSummary, thread: ThreadSummary,
-        api: APIClient?, scope: String
+        api: APIClient?, cache: CacheStore
     ) async -> String {
         let path = APIClient.threadPath(
             agentId: agent.agentId, threadId: thread.threadId
         ) + "/history"
         let key = CacheKey.preview(
-            scope: scope, agentId: agent.agentId, threadId: thread.threadId)
+            agentId: agent.agentId, threadId: thread.threadId)
         if let api {
             do {
                 let data = try await api.requestData(
@@ -397,10 +416,10 @@ struct ConversationsView: View {
                 if let page = try? JSONDecoder().decode(
                     HistoryPage.self, from: data)
                 {
-                    // Cancelled group child (sign-out teardown): skip
-                    // the write, see ChatViewModel.fetchHistory.
-                    if !Task.isCancelled {
-                        await CacheStore.shared.save(key: key, data: data)
+                    // history_loading is a projection in progress, not
+                    // a preview — never cache its (empty) page.
+                    if !Task.isCancelled, !page.historyLoading {
+                        await cache.save(key: key, data: data)
                     }
                     return newestText(page)
                 }
@@ -408,7 +427,7 @@ struct ConversationsView: View {
                 // Fall through to the cached preview.
             }
         }
-        if let data = await CacheStore.shared.load(key: key),
+        if let data = await cache.load(key: key),
            let page = try? JSONDecoder().decode(
             HistoryPage.self, from: data)
         {
