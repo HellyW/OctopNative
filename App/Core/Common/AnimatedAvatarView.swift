@@ -181,7 +181,7 @@ struct ChatStatusLine: View {
                 .frame(width: 6, height: 6)
                 .opacity(mood.isActive && pulsing && !reduceMotion ? 0.35 : 1)
             Text(statusText)
-                .font(.caption2)
+                .font(Typography.micro)
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)

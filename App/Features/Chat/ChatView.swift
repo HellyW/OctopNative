@@ -456,7 +456,7 @@ private struct ChatContentView: View {
                     }
                     if viewModel.messages.isEmpty && viewModel.isLoadingHistory {
                         LoadingStateView(text: "正在加载对话…")
-                            .padding(.top, 40)
+                            .padding(.top, Theme.spacingXXXL)
                     } else if viewModel.messages.isEmpty {
                         EmptyStateView(
                             title: "开始对话",
@@ -465,7 +465,7 @@ private struct ChatContentView: View {
                                 ?? agent.description
                                 ?? "给 \(agent.name) 发第一条消息。"
                         )
-                        .padding(.top, 40)
+                        .padding(.top, Theme.spacingXXXL)
                     }
                     let snapshot = viewModel.messages
                     ForEach(
@@ -940,7 +940,7 @@ private struct ChatContentView: View {
             .font(.caption.weight(.medium))
             .foregroundStyle(primary ? Theme.textInverse : Theme.textSecondary)
             .padding(.horizontal, Theme.spacingM)
-            .padding(.vertical, 6)
+            .padding(.vertical, Theme.spacingS)
             .background(primary ? Theme.accent : Theme.overlaySubtle, in: Capsule())
             .overlay {
                 if !primary {
@@ -987,7 +987,7 @@ private struct ChatContentView: View {
                     .scaledToFill()
                     .frame(width: 40, height: 40)
                     .clipShape(
-                        RoundedRectangle(cornerRadius: Theme.radiusS, style: .continuous)
+                        RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous)
                     )
             } else {
                 Image(systemName: "doc")
@@ -1030,7 +1030,7 @@ private struct ChatContentView: View {
             .accessibilityLabel("移除附件 \(pending.filename)")
         }
         .padding(.leading, Theme.spacingS)
-        .themeCard(radius: Theme.radiusInput)
+        .themeCard(radius: Theme.radiusField)
         // Swipe up or long-press also removes; the x button above
         // remains the discoverable, VoiceOver-friendly path. The drag
         // is vertical-only and needs real travel, so horizontal strip
@@ -1078,7 +1078,7 @@ private struct ChatContentView: View {
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                         .padding(.horizontal, Theme.spacingM)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, Theme.spacingS)
                         .background(Theme.overlaySubtle, in: Capsule())
                         .overlay {
                             Capsule().strokeBorder(
@@ -1229,7 +1229,7 @@ private struct ChatContentView: View {
                 TextField("发消息", text: $draft, axis: .vertical)
                     .focused($composerFocused)
                     .lineLimit(1...5)
-                    .font(.body)
+                    .font(Typography.body)
                     .padding(.horizontal, Theme.spacingM)
                     .padding(.vertical, Theme.composerFieldPaddingV)
                     .frame(minHeight: Theme.composerFieldHeight)
@@ -1499,7 +1499,7 @@ private struct ChatOptionsView: View {
             if selected {
                 Image(systemName: "checkmark")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(Theme.controlTint)
+                    .foregroundStyle(Theme.accent)
             }
         }
         .frame(minHeight: Theme.minTouchTarget)

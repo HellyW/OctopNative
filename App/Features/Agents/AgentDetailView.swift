@@ -22,18 +22,18 @@ struct AgentDetailView: View {
                 HStack(spacing: Theme.spacingM) {
                     AvatarView(
                         name: agent.name,
+                        id: agent.agentId,
                         imageURL: agent.iconURL.flatMap {
                             session.api?.absoluteURL(
                                 serverRelativePath: $0)
                         },
-                        size: 52,
-                        cornerRadius: Theme.radiusM
+                        size: 52
                     )
                     VStack(alignment: .leading, spacing: Theme.spacingXS) {
-                        Text(agent.name).font(.headline)
+                        Text(agent.name).font(Typography.heading)
                         if let description = agent.description, !description.isEmpty {
                             Text(description)
-                                .font(.subheadline)
+                                .font(Typography.secondary)
                                 .foregroundStyle(Theme.textSecondary)
                         }
                     }
@@ -63,7 +63,7 @@ struct AgentDetailView: View {
                     LabeledContent("运行状态", value: status.stateText)
                     if let lastError = status.lastError, !lastError.isEmpty {
                         Text(lastError)
-                            .font(.footnote)
+                            .font(Typography.caption)
                             .foregroundStyle(Theme.destructive)
                     }
                     if !status.channelNames.isEmpty {
@@ -137,7 +137,7 @@ struct AgentDetailView: View {
             if let noticeMessage {
                 Section {
                     Text(noticeMessage)
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.success)
                         .transition(.opacity)
                 }

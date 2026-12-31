@@ -38,7 +38,7 @@ struct ChannelProbeField: View {
                             ProgressView()
                         } else {
                             Text("测试")
-                                .font(.footnote.weight(.medium))
+                                .font(Typography.caption.weight(.medium))
                                 .foregroundStyle(Theme.accent)
                         }
                     }
@@ -61,7 +61,7 @@ struct ChannelProbeResultLine: View {
 
     var body: some View {
         line
-            .font(.footnote.weight(.medium))
+            .font(Typography.caption.weight(.medium))
             .foregroundStyle(color)
     }
 

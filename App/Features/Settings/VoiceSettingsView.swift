@@ -48,7 +48,7 @@ struct VoiceSettingsView: View {
                         ) { Task { await setActive(stt: provider.name) } }
                     }
                     Text("聊天输入框的麦克风使用端侧识别，离线可用。")
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 Section("语音合成（朗读）") {
@@ -73,7 +73,7 @@ struct VoiceSettingsView: View {
             if let noticeMessage {
                 Section {
                     Text(noticeMessage)
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.success)
                         .transition(.opacity)
                 }

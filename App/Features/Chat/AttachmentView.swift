@@ -71,11 +71,11 @@ struct AttachmentView: View {
             }
             .frame(width: 200, height: 150)
             .clipShape(
-                RoundedRectangle(cornerRadius: Theme.radiusPill, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous)
             )
             .overlay {
                 RoundedRectangle(
-                    cornerRadius: Theme.radiusPill, style: .continuous)
+                    cornerRadius: Theme.radiusControl, style: .continuous)
                     .strokeBorder(Theme.borderSubtle, lineWidth: 1)
             }
         }
@@ -92,7 +92,7 @@ struct AttachmentView: View {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: Self.iconName(for: attachment.kind))
                 Text(attachment.filename)
-                    .font(.footnote)
+                    .font(Typography.caption)
                     .lineLimit(1)
                 if isDownloading {
                     ProgressView()
@@ -102,7 +102,7 @@ struct AttachmentView: View {
             .padding(.horizontal, Theme.spacingM)
             .padding(.vertical, Theme.spacingS)
             .frame(minHeight: Theme.minTouchTarget)
-            .themeCard(radius: Theme.radiusInput)
+            .themeCard(radius: Theme.radiusField)
             .foregroundStyle(Theme.textPrimary)
             .contentShape(Rectangle())
         }
@@ -284,7 +284,7 @@ private struct ImageViewerView: View {
 
     var body: some View {
         ZStack {
-            Color.black
+            Theme.lightboxBackdrop
                 .opacity(1.0 - min(dismissDrag / 400, 0.6))
                 .ignoresSafeArea()
 
@@ -304,8 +304,8 @@ private struct ImageViewerView: View {
             VStack {
                 HStack(spacing: Theme.spacingM) {
                     Text(filename)
-                        .font(.subheadline)
-                        .foregroundStyle(.white)
+                        .font(Typography.secondary)
+                        .foregroundStyle(Theme.textInverse)
                         .lineLimit(1)
                     Spacer()
                     Button {
@@ -313,7 +313,7 @@ private struct ImageViewerView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.title2)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.textInverse)
                             .minTouchTarget()
                     }
                     .buttonStyle(.pressable)

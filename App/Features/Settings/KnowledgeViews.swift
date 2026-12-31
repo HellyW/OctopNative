@@ -65,16 +65,16 @@ struct KnowledgeListView: View {
                                     Text(base.name).lineLimit(1)
                                     if base.shared {
                                         Text("共享")
-                                            .font(.caption2)
+                                            .font(Typography.micro)
                                             .padding(.horizontal, Theme.spacingXS)
-                                            .padding(.vertical, 2)
+                                            .padding(.vertical, Theme.spacingXS)
                                             .background(Theme.overlayPressed, in: Capsule())
                                     }
                                     if base.defaultOpen {
                                         Text("默认开启")
-                                            .font(.caption2)
+                                            .font(Typography.micro)
                                             .padding(.horizontal, Theme.spacingXS)
-                                            .padding(.vertical, 2)
+                                            .padding(.vertical, Theme.spacingXS)
                                             .background(Theme.overlayPressed, in: Capsule())
                                     }
                                 }
@@ -329,7 +329,7 @@ struct KnowledgeDocumentsView: View {
             if let noticeMessage {
                 Section {
                     Text(noticeMessage)
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.success)
                         .transition(.opacity)
                 }
@@ -586,7 +586,7 @@ private struct KnowledgeNewTextView: View {
                 if let errorMessage {
                     Section {
                         Text(errorMessage)
-                            .font(.footnote)
+                            .font(Typography.caption)
                             .foregroundStyle(Theme.destructive)
                             .transition(.opacity)
                     }
@@ -670,7 +670,7 @@ struct KnowledgePreviewView: View {
             } else if let preview {
                 ScrollView {
                     Text(preview.text.isEmpty ? "（无可提取文本）" : preview.text)
-                        .font(.body)
+                        .font(Typography.body)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()

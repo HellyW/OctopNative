@@ -77,10 +77,10 @@ struct CrashLogView: View {
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 Text(record.kind.title)
-                    .font(.body)
+                    .font(Typography.body)
                     .foregroundStyle(Theme.textPrimary)
                 Text(metaText(record))
-                    .font(.footnote)
+                    .font(Typography.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
             Spacer()

@@ -83,7 +83,7 @@ struct AccountSettingsView: View {
             if let noticeMessage {
                 Section {
                     Text(noticeMessage)
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.success)
                         .transition(.opacity)
                 }
@@ -193,7 +193,7 @@ struct ChangePasswordView: View {
             if let errorMessage {
                 Section {
                     Text(errorMessage)
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.destructive)
                         .transition(.opacity)
                 }

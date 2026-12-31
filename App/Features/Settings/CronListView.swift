@@ -112,7 +112,7 @@ struct CronListView: View {
             if let noticeMessage {
                 Section {
                     Text(noticeMessage)
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.success)
                         .transition(.opacity)
                 }
@@ -173,12 +173,12 @@ struct CronListView: View {
                 if let lastRunAt = job.lastRunAt {
                     Text("上次运行 \(ChatTimeFormatter.string(from: lastRunAt))"
                          + (job.lastStatus.map { " · \($0)" } ?? ""))
-                        .font(.caption2)
+                        .font(Typography.micro)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 if let lastError = job.lastError, !lastError.isEmpty {
                     Text(lastError)
-                        .font(.caption2)
+                        .font(Typography.micro)
                         .foregroundStyle(Theme.destructive)
                         .lineLimit(2)
                 }
@@ -398,7 +398,7 @@ private struct CronCreateView: View {
                 if let errorMessage {
                     Section {
                         Text(errorMessage)
-                            .font(.footnote)
+                            .font(Typography.caption)
                             .foregroundStyle(Theme.destructive)
                             .transition(.opacity)
                     }

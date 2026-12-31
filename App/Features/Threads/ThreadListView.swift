@@ -85,11 +85,11 @@ struct ThreadListView: View {
                 HStack(spacing: Theme.spacingS) {
                     if thread.pinned {
                         Image(systemName: "pin.fill")
-                            .font(.caption2)
+                            .font(Typography.micro)
                             .foregroundStyle(Theme.warning)
                     }
                     Text(thread.displayTitle)
-                        .font(.body)
+                        .font(Typography.body)
                         .lineLimit(1)
                     if thread.turnActive {
                         ProgressView()

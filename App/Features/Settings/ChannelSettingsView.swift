@@ -156,7 +156,7 @@ struct ChannelSettingsView: View {
                 ChannelProbeResultLine(result: result)
             } else {
                 Text("未探测")
-                    .font(.footnote)
+                    .font(Typography.caption)
                     .foregroundStyle(Theme.textTertiary)
             }
         }

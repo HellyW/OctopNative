@@ -43,6 +43,9 @@ enum Theme {
     /// Scrim under drawers and modals.
     static let scrim = dynamicAlpha(
         light: (0, 0, 0, 0.32), dark: (0, 0, 0, 0.45))
+    /// Immersive lightbox backdrop (photo viewer). True black on
+    /// purpose — images need the darkest surround in both modes.
+    static let lightboxBackdrop = Color.black
 
     /// Text ramp: solid values, contrast audited against bg/surface.
     /// ≥12 / 7 / 4.5 / 3 (WCAG), light and dark.
@@ -90,15 +93,6 @@ enum Theme {
     static let shadowFloating = dynamicAlpha(
         light: (0, 0, 0, 0.10), dark: (0, 0, 0, 0.28))
 
-    // MARK: - Legacy aliases (transition only; removed after call
-    // sites migrate to the v2 names)
-
-    /// Former systemBlue control tint — now rides the brand accent.
-    static let controlTint = accent
-    static let cardBackground = overlaySubtle
-    static let shadow = shadowFloating
-    static let shadowSoft = shadowCard
-
     // MARK: - Spacing (4 / 8 / 12 / 16 / 20 / 24 / 32)
 
     static let spacingXS: CGFloat = 4
@@ -128,15 +122,6 @@ enum Theme {
     static let radiusSheet: CGFloat = 24
     /// Decorative stroke shapes (quote bars), not containers.
     static let radiusStroke: CGFloat = 2
-    // Legacy names mapped onto the ladder.
-    static let radiusChip = radiusControl
-    static let radiusPill = radiusControl
-    static let radiusInput = radiusField
-    static let radiusActionCard = radiusCard
-    static let radiusS = radiusControl
-    static let radiusM = radiusCard
-    static let radiusL = radiusBubble
-    static let settingsIconRadius = radiusControl
 
     // MARK: - Layout
 

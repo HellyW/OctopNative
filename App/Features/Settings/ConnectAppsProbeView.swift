@@ -63,7 +63,7 @@ struct ConnectAppsProbeView: View {
 
             Section("如何验证") {
                 Text("保持本页打开，去任意专家对话里让它「读一下我手机的剪贴板」。若服务端支持连接应用，专家会发起调用，本页随即显示已证实支持；若专家说没有这个能力，大概率是官方版服务端（无 device presence），需要升级服务端，或另行决定走本地协议方案。")
-                    .font(.subheadline)
+                    .font(Typography.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -91,12 +91,12 @@ struct ConnectAppsProbeView: View {
             )
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 Text("连接应用")
-                    .font(.body)
+                    .font(Typography.body)
                     .foregroundStyle(
                         state.isGreyed
                             ? Theme.textSecondary : Theme.textPrimary)
                 Text(statusCaption)
-                    .font(.subheadline)
+                    .font(Typography.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
             Spacer()

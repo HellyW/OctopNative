@@ -28,7 +28,7 @@ struct HitlCardView: View {
                     .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
                     .background(Theme.warningBackground, in: Circle())
                 Text(isQuestionCard ? "需要你的回答" : "需要你的批准")
-                    .font(.headline)
+                    .font(Typography.heading)
                     .foregroundStyle(Theme.textPrimary)
                 Spacer()
                 if isAnswering {
@@ -39,7 +39,7 @@ struct HitlCardView: View {
 
             if let message = request.message, !message.isEmpty {
                 Text(message)
-                    .font(.subheadline)
+                    .font(Typography.secondary)
                     .foregroundStyle(Theme.textSecondary)
             }
 
@@ -60,7 +60,7 @@ struct HitlCardView: View {
                 ForEach(Array(request.actionRequests.enumerated()), id: \.offset) { _, action in
                     VStack(alignment: .leading, spacing: Theme.spacingXS) {
                         Text(action.name)
-                            .font(.subheadline.bold())
+                            .font(Typography.secondary.bold())
                         if !action.argsDisplayText.isEmpty {
                             Text(action.argsDisplayText)
                                 .font(.system(.caption, design: .monospaced))
@@ -92,7 +92,7 @@ struct HitlCardView: View {
             }
         }
         .padding(Theme.spacingL)
-        .themeRaisedCard(radius: Theme.radiusActionCard)
+        .themeRaisedCard(radius: Theme.radiusCard)
     }
 
     @ViewBuilder
@@ -104,7 +104,7 @@ struct HitlCardView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
             Text(question.question)
-                .font(.subheadline)
+                .font(Typography.secondary)
             ForEach(question.options, id: \.label) { option in
                 Button {
                     Haptics.selection()
@@ -114,7 +114,7 @@ struct HitlCardView: View {
                         Image(systemName: isSelected(option.label, index: index)
                               ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(isSelected(option.label, index: index)
-                                             ? Theme.controlTint : Theme.textTertiary)
+                                             ? Theme.accent : Theme.textTertiary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.label)
                                 .foregroundStyle(.primary)

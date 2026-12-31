@@ -33,7 +33,7 @@ struct RootView: View {
                 VStack(spacing: Theme.spacingL) {
                     ProgressView()
                     Text("正在恢复会话…")
-                        .font(.subheadline)
+                        .font(Typography.secondary)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -83,7 +83,7 @@ struct ChannelNoticeView: View {
     var body: some View {
         if let text {
             Label(text, systemImage: "arrow.triangle.branch")
-                .font(.footnote)
+                .font(Typography.caption)
                 .foregroundStyle(Theme.textPrimary)
                 .padding(.horizontal, Theme.spacingM)
                 .padding(.vertical, Theme.spacingS)

@@ -35,13 +35,13 @@ struct ThreadDrawerRow: View {
             UnreadBadge(count: thread.unreadCount)
             if isCurrent {
                 Circle()
-                    .fill(Theme.controlTint)
+                    .fill(Theme.accent)
                     .frame(width: 7, height: 7)
                     .accessibilityLabel("当前对话")
             }
         }
         .padding(.horizontal, Theme.spacingM)
-        .padding(.vertical, 10)
+        .padding(.vertical, Theme.spacingS)
         .frame(minHeight: Theme.minTouchTarget)
         .background(
             isCurrent ? Theme.overlaySubtle : Color.clear,
@@ -180,8 +180,8 @@ struct ThreadDrawer: View {
         } label: {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: "plus.circle.fill")
-                    .font(.body)
-                    .foregroundStyle(Theme.controlTint)
+                    .font(Typography.body)
+                    .foregroundStyle(Theme.accent)
                 Text("新建对话")
                     .font(Typography.secondary.weight(.medium))
                     .foregroundStyle(Theme.textPrimary)
@@ -191,7 +191,7 @@ struct ThreadDrawer: View {
                 }
             }
             .padding(.horizontal, Theme.spacingM)
-            .padding(.vertical, 10)
+            .padding(.vertical, Theme.spacingS)
             .frame(minHeight: Theme.minTouchTarget)
             .background(
                 Theme.overlaySubtle,
@@ -241,17 +241,17 @@ struct NewChatHoldRing: View {
                 .stroke(Theme.overlayPressed, lineWidth: 3)
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(Theme.controlTint, lineWidth: 3)
+                .stroke(Theme.accent, lineWidth: 3)
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 2) {
                 Image(systemName: "plus.message")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(Theme.controlTint)
+                    .foregroundStyle(Theme.accent)
                 Text("新会话")
                     .font(Typography.micro)
                     .foregroundStyle(Theme.textSecondary)
             }
-            .padding(.top, 2)
+            .padding(.top, Theme.spacingXS)
         }
         .frame(width: 68, height: 68)
         .background(.regularMaterial, in: Circle())

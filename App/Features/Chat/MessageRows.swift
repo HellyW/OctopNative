@@ -354,6 +354,6 @@ struct PullIndicator: View {
         .overlay {
             Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
-        .shadow(color: Theme.shadowSoft, radius: 12, x: 0, y: 3)
+        .cardShadow()
     }
 }

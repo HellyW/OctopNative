@@ -120,15 +120,15 @@ struct UnsupportedCapabilityView: View {
                 .font(.largeTitle)
                 .foregroundStyle(Theme.textTertiary)
             Text(capability.title)
-                .font(.headline)
+                .font(Typography.heading)
                 .foregroundStyle(Theme.textSecondary)
             Text(state.greyedCaption(capability: capability))
-                .font(.subheadline)
+                .font(Typography.secondary)
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
             if state == .unknown {
                 Text("未探测到不等于确定不支持，升级或确认服务端版本后可重新检测。")
-                    .font(.footnote)
+                    .font(Typography.caption)
                     .foregroundStyle(Theme.textTertiary)
                     .multilineTextAlignment(.center)
             }

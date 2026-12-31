@@ -295,10 +295,10 @@ struct VoiceCallView: View {
         .frame(maxWidth: .infinity)
         .padding(Theme.spacingL)
         .background(
-            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
                 .fill(.ultraThinMaterial))
         .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
                 .strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
         .contentShape(Rectangle())
@@ -414,10 +414,10 @@ struct VoiceCallView: View {
         }
         .padding(Theme.spacingL)
         .background(
-            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
                 .fill(.ultraThinMaterial))
         .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusActionCard, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
                 .strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
         .animation(
