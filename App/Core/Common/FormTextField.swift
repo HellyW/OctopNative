@@ -14,9 +14,17 @@ struct FormTextField: View {
     var submitLabel: SubmitLabel = .done
     var onSubmit: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
+    /// Pass a parent `@FocusState` binding to drive focus from the
+    /// outside (e.g. auto-focus the username after the server step);
+    /// nil keeps focus private to the field.
+    var isFocused: FocusState<Bool>.Binding? = nil
 
-    @FocusState private var isFieldFocused: Bool
+    @FocusState private var internalFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var fieldIsFocused: Bool {
+        isFocused?.wrappedValue ?? internalFocus
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacingXS) {
@@ -26,7 +34,7 @@ struct FormTextField: View {
                     .foregroundStyle(Theme.textSecondary)
             }
             field
-                .focused($isFieldFocused)
+                .focused(isFocused ?? $internalFocus)
                 .padding(.horizontal, Theme.spacingM)
                 .frame(minHeight: Theme.minTouchTarget + 6)
                 .background(
@@ -38,15 +46,15 @@ struct FormTextField: View {
                     RoundedRectangle(
                         cornerRadius: Theme.radiusField, style: .continuous)
                         .strokeBorder(
-                            isFieldFocused ? Theme.accent : Theme.borderSubtle,
-                            lineWidth: isFieldFocused ? 1.5 : 1
+                            fieldIsFocused ? Theme.accent : Theme.borderSubtle,
+                            lineWidth: fieldIsFocused ? 1.5 : 1
                         )
                         .animation(
                             Theme.quick(reduceMotion: reduceMotion),
-                            value: isFieldFocused
+                            value: fieldIsFocused
                         )
                 }
-                .onChange(of: isFieldFocused) { _, newValue in
+                .onChange(of: fieldIsFocused) { _, newValue in
                     onFocusChange?(newValue)
                 }
         }
