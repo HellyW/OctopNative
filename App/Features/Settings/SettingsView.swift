@@ -83,12 +83,10 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("服务器通道")
                                     .foregroundStyle(Theme.textPrimary)
-                                Text(channelSummary)
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.textTertiary)
-                                    .lineLimit(
-                                        dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                                    .truncationMode(.middle)
+                                ChannelSummaryLine(
+                                    monitor: session.channelMonitor,
+                                    kind: session.currentChannel,
+                                    address: session.baseURL?.absoluteString ?? "—")
                             }
                         }
                         .frame(minHeight: Theme.minTouchTarget)
@@ -286,15 +284,6 @@ struct SettingsView: View {
         }
     }
 
-    /// 通道摘要行：当前通道 + 延迟 + 当前生效地址。
-    private var channelSummary: String {
-        let address = session.baseURL?.absoluteString ?? "—"
-        guard let kind = session.currentChannel else { return address }
-        let latency = session.channelMonitor.lastResults[kind]?.latencyMS
-        let suffix = latency.map { " · \($0)ms" } ?? ""
-        return "\(kind.label)\(suffix) · \(address)"
-    }
-
     private func copyServerAddress() {
         guard let urlString = session.baseURL?.absoluteString else { return }
         UIPasteboard.general.string = urlString
@@ -323,5 +312,30 @@ struct SettingsView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(version) (\(build))"
+    }
+}
+
+/// 服务器通道入口行的摘要文字：当前通道 + 延迟 + 当前生效地址。
+/// 直接观察 monitor.lastResults——AppSession 的 @Published 不含
+/// monitor 内部状态，探测完成后延迟须由本视图自行刷新。
+private struct ChannelSummaryLine: View {
+    @ObservedObject var monitor: ChannelMonitor
+    let kind: ChannelKind?
+    let address: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Text(summary)
+            .font(.caption)
+            .foregroundStyle(Theme.textTertiary)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .truncationMode(.middle)
+    }
+
+    private var summary: String {
+        guard let kind else { return address }
+        let latency = monitor.lastResults[kind]?.latencyMS
+        let suffix = latency.map { " · \($0)ms" } ?? ""
+        return "\(kind.label)\(suffix) · \(address)"
     }
 }

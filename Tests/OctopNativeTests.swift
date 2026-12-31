@@ -1419,6 +1419,10 @@ final class ChannelMonitorTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertEqual(decisions.count, 1)
 
+        // 等冷却期（0.3s）走完再探，保证自动决策必然放行——
+        // 不依赖前序 fulfillment 与 sleep 的执行快慢
+        try await Task.sleep(nanoseconds: 400_000_000)
+
         // 冷却期过后自动决策照常发射
         let autoDecision = expectation(description: "auto decision after cooldown")
         monitor.onRouteDecision = { kind, reason in
@@ -1433,16 +1437,53 @@ final class ChannelMonitorTests: XCTestCase {
     func testLockedChannelFailureFiresUnavailableButNoSwitch() async throws {
         var decisions: [ChannelKind] = []
         let unavailable = expectation(description: "locked channel unavailable")
+        // 锁定模式的 profile：route 返回锁定通道（== current，无切换），
+        // 同时探测失败触发 onChannelUnavailable（F11）
+        let lockedProfile = ServerProfile(
+            id: UUID(), name: "locked",
+            intranetURL: "http://192.168.5.15:18088",
+            extranetURL: "https://octop.example.com",
+            mode: .intranet)
         let monitor = makeMonitor { kind, _ in
             .failed(kind, errorText: "无法连接")
         }
-        monitor.attach(profile: Self.testProfile, current: .intranet)
+        monitor.attach(profile: lockedProfile, current: .intranet)
         monitor.onRouteDecision = { kind, _ in decisions.append(kind) }
         monitor.onChannelUnavailable = { _ in unavailable.fulfill() }
         monitor.probeNow(reason: .manual)
         try await fulfillment(of: [unavailable], timeout: 2)
         // 锁定通道 == current：无切换决策，只报不可用（F11）
         XCTAssertTrue(decisions.isEmpty)
+    }
+
+    func testProbeFoldingRunsFollowUpProbe() async throws {
+        // 探测进行中到达的新请求折叠为一次完成后补探（probeNow 契约）
+        var probeCount = 0
+        var release: CheckedContinuation<Void, Never>?
+        let firstSuspended = expectation(description: "first probe suspended")
+        let followUpDone = expectation(description: "folded probe ran")
+        let monitor = makeMonitor { kind, _ in
+            probeCount += 1
+            if probeCount == 1 {
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    release = cont
+                }
+                // 注册后续行（resume 才安全释放）之后再放行测试侧
+                firstSuspended.fulfill()
+                return .reachable(kind, latencyMS: 5)
+            }
+            if probeCount == 4 {
+                followUpDone.fulfill()
+            }
+            return .reachable(kind, latencyMS: 5)
+        }
+        monitor.attach(profile: Self.testProfile, current: .intranet)
+        monitor.probeNow(reason: .pathChange)
+        try await fulfillment(of: [firstSuspended], timeout: 2)
+        monitor.probeNow(reason: .manual)
+        release?.resume()
+        try await fulfillment(of: [followUpDone], timeout: 2)
+        XCTAssertEqual(probeCount, 4)
     }
 
     func testAllChannelsDownKeepsCurrent() async throws {

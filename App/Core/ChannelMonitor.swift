@@ -130,47 +130,51 @@ final class ChannelMonitor: ObservableObject {
     }
 
     private func runProbe(reason: RouteReason) async {
-        guard let profile, !isProbing else { return }
-        isProbing = true
-        defer { isProbing = false }
-        let kinds = profile.configuredChannels
-        var results: [ChannelProbeResult] = []
-        await withTaskGroup(of: ChannelProbeResult.self) { group in
-            for kind in kinds {
-                guard let url = profile.url(for: kind) else { continue }
-                group.addTask { @MainActor in
-                    await self.probe(kind, url)
+        // 循环而非尾递归：递归时 defer 尚未复位 isProbing，折叠的
+        // 补探会在 guard 处被吞掉。循环体退出时 defer 复位，下轮补探。
+        var currentReason = reason
+        while true {
+            guard let profile, !isProbing else { return }
+            isProbing = true
+            defer { isProbing = false }
+            let kinds = profile.configuredChannels
+            var results: [ChannelProbeResult] = []
+            await withTaskGroup(of: ChannelProbeResult.self) { group in
+                for kind in kinds {
+                    guard let url = profile.url(for: kind) else { continue }
+                    group.addTask { @MainActor in
+                        await self.probe(kind, url)
+                    }
+                }
+                for await result in group {
+                    results.append(result)
                 }
             }
-            for await result in group {
-                results.append(result)
+            guard !Task.isCancelled else { return }
+            let resultMap = Dictionary(results.map { ($0.kind, $0) },
+                                       uniquingKeysWith: { first, _ in first })
+            lastResults = resultMap
+            transportFailures = 0
+            socketFailures = 0
+
+            if let locked = profile.mode.lockedKind, !(resultMap[locked]?.ok ?? false) {
+                onChannelUnavailable?(profile.mode)
             }
-        }
-        guard !Task.isCancelled else { return }
-        let resultMap = Dictionary(results.map { ($0.kind, $0) },
-                                   uniquingKeysWith: { first, _ in first })
-        lastResults = resultMap
-        transportFailures = 0
-        socketFailures = 0
 
-        if let locked = profile.mode.lockedKind, !(resultMap[locked]?.ok ?? false) {
-            onChannelUnavailable?(profile.mode)
-        }
-
-        if let decision = ServerProfileLogic.route(
-            mode: profile.mode,
-            configured: kinds,
-            probed: resultMap,
-            current: currentChannel) {
-            if reason == .manual || cooldownElapsed(now: Date()) {
-                lastAutoSwitchAt = Date()
-                onRouteDecision?(decision, reason)
+            if let decision = ServerProfileLogic.route(
+                mode: profile.mode,
+                configured: kinds,
+                probed: resultMap,
+                current: currentChannel) {
+                if currentReason == .manual || cooldownElapsed(now: Date()) {
+                    lastAutoSwitchAt = Date()
+                    onRouteDecision?(decision, currentReason)
+                }
             }
-        }
 
-        if let next = pendingReason {
+            guard let next = pendingReason else { return }
             pendingReason = nil
-            await runProbe(reason: next)
+            currentReason = next
         }
     }
 

@@ -245,6 +245,8 @@ struct ChannelSettingsView: View {
         defer { isSaving = false }
         session.applyProfileEdit(draft)
         Haptics.success()
-        // 保存后停留本页：通道状态行由 applyProfileEdit 触发的探测刷新。
+        // 保存后停留本页：本页观察的是本地 probes（不订阅 monitor），
+        // 主动重探一遍刷新通道状态行。
+        await probeAll()
     }
 }
