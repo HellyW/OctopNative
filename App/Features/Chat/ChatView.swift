@@ -937,7 +937,7 @@ private struct ChatContentView: View {
         primary: Bool
     ) -> some View {
         Label(title, systemImage: systemImage)
-            .font(.caption.weight(.medium))
+            .font(Typography.caption.weight(.medium))
             .foregroundStyle(primary ? Theme.textInverse : Theme.textSecondary)
             .padding(.horizontal, Theme.spacingM)
             .padding(.vertical, Theme.spacingS)
@@ -997,7 +997,7 @@ private struct ChatContentView: View {
                 // Filename truncates by design (chip, not body text);
                 // the full name is in the remove button's label.
                 Text(pending.filename)
-                    .font(.caption)
+                    .font(Typography.caption)
                     .lineLimit(1)
                     .frame(maxWidth: 140, alignment: .leading)
                 switch pending.status {
@@ -1074,7 +1074,7 @@ private struct ChatContentView: View {
                     showingOptions = true
                 } label: {
                     Label(optionsChipText, systemImage: "slider.horizontal.3")
-                        .font(.caption.weight(.medium))
+                        .font(Typography.caption.weight(.medium))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                         .padding(.horizontal, Theme.spacingM)
@@ -1277,7 +1277,7 @@ private struct ChatContentView: View {
                         .tint(Theme.textPrimary)
                 } else {
                     Image(systemName: "stop.fill")
-                        .font(.caption.weight(.bold))
+                        .font(Typography.caption.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
                 }
             }
@@ -1350,11 +1350,11 @@ private struct ChatContentView: View {
                     value: dictation.level
                 )
                 Text(elapsedText)
-                    .font(.caption.monospacedDigit())
+                    .font(Typography.caption.monospacedDigit())
                     .foregroundStyle(Theme.textSecondary)
             }
             Text(dictation.statusText ?? "正在听写")
-                .font(.caption)
+                .font(Typography.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
         }
@@ -1409,7 +1409,7 @@ private struct ChatOptionsView: View {
                             Text("自动")
                                 .foregroundStyle(Theme.textSecondary)
                             Text("当前服务端版本不支持模型选择，请升级服务端后重试")
-                                .font(.caption)
+                                .font(Typography.caption)
                                 .foregroundStyle(Theme.textTertiary)
                         }
                         .frame(minHeight: Theme.minTouchTarget)
@@ -1491,7 +1491,7 @@ private struct ChatOptionsView: View {
                 Text(title).foregroundStyle(.primary)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.caption)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }

@@ -14,7 +14,7 @@ struct ChannelProbeField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacingXS) {
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(Typography.caption.weight(.medium))
                 .foregroundStyle(Theme.textSecondary)
             HStack(spacing: Theme.spacingS) {
                 TextField(placeholder, text: $text)

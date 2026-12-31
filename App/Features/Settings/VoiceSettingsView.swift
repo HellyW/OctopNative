@@ -106,7 +106,7 @@ struct VoiceSettingsView: View {
                 VStack(alignment: .leading, spacing: Theme.spacingXS) {
                     Text(title).foregroundStyle(.primary)
                     Text(subtitle)
-                        .font(.caption)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 Spacer()

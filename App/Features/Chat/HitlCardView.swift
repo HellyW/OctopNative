@@ -100,7 +100,7 @@ struct HitlCardView: View {
         VStack(alignment: .leading, spacing: Theme.spacingS) {
             if let header = question.header, !header.isEmpty {
                 Text(header)
-                    .font(.caption.bold())
+                    .font(Typography.caption.bold())
                     .foregroundStyle(Theme.textSecondary)
             }
             Text(question.question)
@@ -120,7 +120,7 @@ struct HitlCardView: View {
                                 .foregroundStyle(.primary)
                             if let description = option.description, !description.isEmpty {
                                 Text(description)
-                                    .font(.caption)
+                                    .font(Typography.caption)
                                     .foregroundStyle(Theme.textSecondary)
                             }
                         }

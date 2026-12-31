@@ -220,7 +220,7 @@ struct MessageRow: View {
                 } label: {
                     Label(isSpeaking ? "停止朗读" : "朗读",
                           systemImage: isSpeaking ? "stop.circle" : "speaker.wave.2")
-                        .font(.caption)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .frame(minHeight: Theme.minTouchTarget)
                         .contentShape(Rectangle())
@@ -344,7 +344,7 @@ struct PullIndicator: View {
                     .frame(width: 14, height: 14)
             }
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(Typography.caption.weight(.medium))
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
         }

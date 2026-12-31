@@ -79,7 +79,7 @@ struct KnowledgeListView: View {
                                     }
                                 }
                                 Text(detailText(base))
-                                    .font(.caption)
+                                    .font(Typography.caption)
                                     .foregroundStyle(Theme.textSecondary)
                                     .lineLimit(1)
                             }
@@ -414,7 +414,7 @@ struct KnowledgeDocumentsView: View {
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 Text(document.filename).lineLimit(1)
                 Text(detailText(document))
-                    .font(.caption)
+                    .font(Typography.caption)
                     .foregroundStyle(
                         document.status == "failed"
                             ? Theme.destructive : Theme.textSecondary

@@ -206,7 +206,7 @@ struct VoiceCallSettingsView: View {
                             Text(voice.name)
                                 .foregroundStyle(.primary)
                             Text(voice.detail)
-                                .font(.caption)
+                                .font(Typography.caption)
                                 .foregroundStyle(Theme.textSecondary)
                         }
                         Spacer()

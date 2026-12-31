@@ -6,6 +6,7 @@ import SwiftUI
 struct AgentDetailView: View {
     @EnvironmentObject private var session: AppSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var agent: AgentSummary
 
@@ -77,10 +78,22 @@ struct AgentDetailView: View {
                     Text("状态不可用")
                         .foregroundStyle(Theme.textSecondary)
                 }
-                HStack(spacing: Theme.spacingM) {
-                    actionButton("启动", systemImage: "play.fill", action: "start")
-                    actionButton("停止", systemImage: "stop.fill", action: "stop")
-                    actionButton("重载", systemImage: "arrow.clockwise", action: "reload")
+                // Accessibility sizes stack the actions so the labels
+                // never truncate side by side.
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(spacing: Theme.spacingS) {
+                            actionButton("启动", systemImage: "play.fill", action: "start")
+                            actionButton("停止", systemImage: "stop.fill", action: "stop")
+                            actionButton("重载", systemImage: "arrow.clockwise", action: "reload")
+                        }
+                    } else {
+                        HStack(spacing: Theme.spacingM) {
+                            actionButton("启动", systemImage: "play.fill", action: "start")
+                            actionButton("停止", systemImage: "stop.fill", action: "stop")
+                            actionButton("重载", systemImage: "arrow.clockwise", action: "reload")
+                        }
+                    }
                 }
                 .padding(.vertical, Theme.spacingXS)
             }

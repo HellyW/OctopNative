@@ -168,7 +168,7 @@ struct CronListView: View {
                 Text(job.displayName)
                     .lineLimit(1)
                 Text(job.triggerText + " · " + taskTypeText(job.taskType))
-                    .font(.caption)
+                    .font(Typography.caption)
                     .foregroundStyle(Theme.textSecondary)
                 if let lastRunAt = job.lastRunAt {
                     Text("上次运行 \(ChatTimeFormatter.string(from: lastRunAt))"

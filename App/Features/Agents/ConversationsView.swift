@@ -668,7 +668,7 @@ private struct ConversationPreviewView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if summary.pinned {
                 Label("已置顶", systemImage: "pin.fill")
-                    .font(.caption)
+                    .font(Typography.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
         }

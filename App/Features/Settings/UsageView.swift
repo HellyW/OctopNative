@@ -91,7 +91,7 @@ struct UsageView: View {
                                             dynamicTypeSize.isAccessibilitySize
                                                 ? 2 : 1)
                                     Text("\(bucket.turns) 轮")
-                                        .font(.caption)
+                                        .font(Typography.caption)
                                         .foregroundStyle(Theme.textSecondary)
                                 }
                                 Spacer()
