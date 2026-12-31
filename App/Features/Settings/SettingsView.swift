@@ -69,6 +69,9 @@ struct SettingsView: View {
                         VoiceCallSettingsView()
                     }
                     connectAppsLink
+                    settingsLink("崩溃日志", systemImage: "ladybug") {
+                        CrashLogView()
+                    }
                 }
 
                 Section("服务器") {

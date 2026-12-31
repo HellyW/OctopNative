@@ -398,7 +398,16 @@ struct MarkdownText: View {
         }
     }
 
+    /// 全部内联 Markdown 的唯一漏斗：命中 MarkdownParseCache 免重复解析。
     nonisolated static func attributed(_ markdown: String) -> AttributedString {
+        MarkdownParseCache.attributed(
+            markdown, parse: MarkdownText.attributedUncached)
+    }
+
+    /// 未缓存实现（缓存未命中时的 parse 回调）。
+    nonisolated private static func attributedUncached(
+        _ markdown: String
+    ) -> AttributedString {
         if let parsed = try? AttributedString(
             markdown: markdown,
             options: AttributedString.MarkdownParsingOptions(
@@ -408,5 +417,76 @@ struct MarkdownText: View {
             return parsed
         }
         return AttributedString(markdown)
+    }
+}
+
+// MARK: - Parse cache (2026-12-31)
+
+/// `attributed(_:)` 的解析结果缓存：键 = 内联源文本（NSString 等值比较，
+/// 无哈希碰撞），值 = AttributedString。块级缓存同时覆盖两条热路径——
+/// 千条消息滚动（LazyVStack 重建气泡时免重复解析）与流式（已完成的
+/// 段落/列表项/表格单元格在各 flush 间稳定命中，只有增长中的尾段重析）。
+/// 颜色与字体不烘进缓存值（由视图修饰符施加），跨浅深色复用安全。
+enum MarkdownParseCache {
+    /// 输入低于该字节量不缓存：流式中增长尾段每次 flush 都是新文本，
+    /// 短输入解析本就便宜，不缓存可避免缓存被流式碎屑灌满。
+    static let minCachedBytes = 64
+
+    /// 条目与成本上限（≈千条消息 × 每条数个内联块的量级）；
+    /// NSCache 另会在系统内存压力下自动淘汰。
+    private static let countLimit = 4096
+    private static let totalCostLimitBytes = 4 * 1024 * 1024
+
+    private final class Box {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = countLimit
+        cache.totalCostLimit = totalCostLimitBytes
+        return cache
+    }()
+
+    private static let lock = NSLock()
+    private static var hitCount = 0
+    private static var missCount = 0
+
+    static func attributed(
+        _ markdown: String, parse: (String) -> AttributedString
+    ) -> AttributedString {
+        if markdown.utf8.count < minCachedBytes {
+            return parse(markdown)
+        }
+        let key = markdown as NSString
+        if let boxed = cache.object(forKey: key) {
+            lock.lock()
+            hitCount += 1
+            lock.unlock()
+            return boxed.value
+        }
+        lock.lock()
+        missCount += 1
+        lock.unlock()
+        let parsed = parse(markdown)
+        cache.setObject(Box(parsed), forKey: key, cost: markdown.utf8.count)
+        return parsed
+    }
+
+    static func removeAll() { cache.removeAllObjects() }
+
+    static func resetStatistics() {
+        lock.lock()
+        hitCount = 0
+        missCount = 0
+        lock.unlock()
+    }
+
+    /// 命中/未命中计数（基准与测试用）。
+    static var statistics: (hits: Int, misses: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (hitCount, missCount)
     }
 }

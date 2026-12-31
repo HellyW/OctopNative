@@ -396,6 +396,15 @@ private struct ChatContentView: View {
         defer {
             if scoped { url.stopAccessingSecurityScopedResource() }
         }
+        // Size gate before reading: an oversized file never lands in
+        // memory at all.
+        let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        if let message = ChatViewModel.uploadRejectionMessage(
+            dataBytes: fileSize, maxUploadBytes: viewModel.maxUploadBytes
+        ) {
+            viewModel.errorMessage = message
+            return
+        }
         guard let data = try? Data(contentsOf: url) else {
             viewModel.errorMessage = "无法读取所选文件。"
             return

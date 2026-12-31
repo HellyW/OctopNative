@@ -3,7 +3,8 @@
 > 生成于 2026-12-30，依据 master（`2b4e978`）全量源码阅读。
 > 本文是**代码级全景文档**：架构、模块职责、数据流、关键算法、约定与风险点。
 > 接口契约见 [API.md](API.md)；接口取舍见 [API-INVENTORY.md](API-INVENTORY.md)；
-> 会话体验审计与改造方案见 [AUDIT-2026-12-30.md](AUDIT-2026-12-30.md)。
+> 会话体验审计与改造方案见 [AUDIT-2026-12-30.md](AUDIT-2026-12-30.md)；
+> 真机回归清单与连接应用探测结论见 [REGRESSION.md](REGRESSION.md)。
 
 ---
 
@@ -29,6 +30,7 @@ Core/                           与 UI 无关或弱相关的核心层
   AppSession.swift              登录态持有者（restore/login/MFA/logout、通知 socket 生命周期）
   KeychainStore.swift           Keychain 极简封装（token/baseURL/用户缓存/DashScope Key）
   CacheStore.swift              本地缓存层（系统 SQLite3 键值 blob，见 §4.8）
+  CrashLogStore.swift           崩溃记录库（MetricKit 诊断 + 异常/信号兜底，见 §4.9）
   Models.swift                  宽容解码模型 + ServerFrame 帧枚举（未知帧降级 .unknown）
   ExtraModels.swift             模型/上传/用量/知识库/Cron/语音/工具开关等模型
   ChatSocket.swift              聊天 WS（心跳、退避重连、重连后 re-subscribe）
@@ -166,6 +168,14 @@ VoiceCallEngine (每通电话一个)
 - 消费方：ChatViewModel（历史页冷开秒显 + fetchThreads 缓存）、ChatView 抽屉（cachedThreads 预填）、ConversationsView（agents/threads/preview 三级缓存回退，离线渲染整页列表）、SettingsView（本地缓存行显示体积+清除）、AppSession（登出 invalidate 离场实例）。
 - 测试：Tests/CacheStoreTests.swift（roundtrip/覆盖/前缀删除含大小写与通配符字面量/同库多账号精确隔离+离场失效+迟到写拒绝/键组件不可重叠/scope 完整区分 scheme+port+路径+账号/空 BLOB/降级/字节数）。
 
+### 4.9 CrashLogStore（App/Core/CrashLogStore.swift，崩溃记录库）
+
+- **零第三方依赖的三层采集**：① MetricKit——`MXMetricManagerSubscriber` 收 `MXDiagnosticPayload`（崩溃/卡顿诊断），`jsonRepresentation()` 原文落盘；标准指标不收集。② NSException——`NSSetUncaughtExceptionHandler` 当场写完整记录（name/reason/callStackSymbols）。③ 致命信号兜底——SIGABRT/SEGV/BUS/ILL/FPE/TRAP（Swift trap 多为 SIGTRAP），安装期预生成 JSON 模板并预开文件描述符，处理器内**只做一次 `write` 后恢复默认处置重抛**（iOS 仍生成系统 .ips），绝不在信号上下文分配内存。
+- **存储**：Application Support/OctopCrash/*.json；信号崩溃经 `signal-crash.pending` 滚动——下次启动检测到非空 pending 则按文件 mtime 重命名为 `signal-<epoch>.json`（崩溃时刻 = 文件 mtime），随后重建空 pending 供本次会话。MX 按天批量送达；**未签名侧载环境 MetricKit 是否送达需真机验证**（REGRESSION §9）。
+- **解析宽容**：kind 由 JSON 正文判定（`type=signal/exception`、`crashDiagnostics`/`hangDiagnostics` 非空），垃圾数据回退文件名前缀；文件名内嵌 epoch 供排序。记录上限 60 自动淘汰最旧。
+- **导出**：全部记录按时间正序合并为单个 JSONL 临时文件走系统分享面板（设置 → 崩溃日志 → 导出）；清空带确认。数据仅存本机，不上传。
+- 接入：`OctopNativeApp.init` 调 `CrashLogVault.bootstrap()`（幂等）；`MXMetricManager` 对订阅者持弱引用，订阅者由枚举静态持有。测试：CrashRecordKindTests（种类解析/垃圾回退/文件名 epoch）。
+
 ## 5. 聊天子系统（Features/Chat/，约 3300 行）
 
 ### 5.1 ChatViewModel（1504 行，最复杂的类）
@@ -216,10 +226,12 @@ ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中
 - 智能滚动：isNearBottom/hasNewBelow + 回到底部按钮；草稿 onChange 即存；scenePhase active → resync（内部走 syncHistory）；dictation.transcript 变化按 DictationLogic.joinDraft 并入草稿；空消息且加载中 → LoadingStateView。
 - **历史缓存**：fetchHistory 走 requestData 拿原始字节，最新一页成功即写本次登录的 cache actor（Task 已取消则跳过；actor 失效后写被拒）；loadHistory 冷开（messages 为空）先渲染缓存页（turnActive/HITL 强制忽略——只有实时响应可置忙/挂确认），网络成功后照常合并覆盖；**网络失败且屏幕上是缓存内容时，缓存的分页状态不可信（线程可能已增长使偏移漂移）→ 隐藏"查看更早"**，下次成功刷新恢复。解码失败即静默忽略。抽屉打开时 cachedThreads 先填列表再刷新。
 - Markdown 块级渲染（MarkdownText.swift）：自研行解析器 → heading/paragraph/list/quote/table/code/rule 六块；块内 inline 用 `AttributedString(markdown:)`；代码块有复制按钮；**流式不完整降级**：未闭合围栏渲染为代码卡、残缺表格保持段落。
+- **内联解析缓存**（MarkdownParseCache）：`attributed(_:)` 是全部 5 处内联解析的唯一漏斗，NSCache 键 = 源文本（NSString 等值比较）；<64B 不缓存（流式增长尾段每次 flush 都是新文本，短输入解析本就便宜）；上限 4096 条 / 4MB + 系统内存压力自动淘汰；命中/未命中计数供基准与测试；颜色与字体不烘进缓存值，跨浅深色复用安全。
 
 ### 5.4 附件（AttachmentView，385 行）
 
 - 选择即上传（PhotosPicker / fileImporter）→ PendingAttachment 状态机 uploading/ready/failed（chip 可移除/重试）。
+- **上传大小预检**：进线程时 `GET /api/settings/upload` 拉 `max_upload_mb`（4s 超时，失败静默 → fail-open 不拦截，超限由服务端兜底拒绝）；判定纯函数 `ChatViewModel.uploadRejectionMessage` 两处共用——fileImporter 在**读入内存前**按资源大小拒选（大文件不落地内存）、addAttachment 入队前按 data.count 兜底；恰等限制放行，仅 > 拒绝。
 - 图片：Bearer 头经 `media/preview?source=` 加载；点开全屏 viewer（捏合/双击/下滑关闭）。本地刚选的图先显示 localData 免下载。
 - 非图片（含视频/音频/SVG）：经 `workspace/download?path=` 下载到临时文件 → QuickLook 打开。
 
@@ -282,6 +294,9 @@ ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中
 | CancelEscalationTests | 梯级 3/8/15s、状态门控、看门狗 120s、QueueGate |
 | DictationLogicTests | 路由、分段拼接去重（重叠/无重叠/CJK/ASCII/全重听）、草稿合并 |
 | DeviceProbeTests | 帧解析、在场三态、注册/拒绝 payload、能力灰显文案（unknown ≠ 已证不支持） |
+| CrashRecordKindTests | 信号/异常/MX 诊断种类解析、垃圾数据文件名回退、文件名 epoch |
+| MarkdownParseCacheTests | 冷/热命中未命中确定性计数、短输入绕过缓存、千条合成基准（冷 vs 热测时） |
+| UploadGateTests | 上传预检纯函数：限制未知/无效放行、恰等放行、超限文案含 MB 数、不足 1 MB 的上限仍报 1 MB |
 
 CI 中测试 `continue-on-error: true`（非阻断——模拟器环境不稳，见 commit cc978dd），但本地应全绿。
 

@@ -4,6 +4,10 @@ import SwiftUI
 struct OctopNativeApp: App {
     @StateObject private var session = AppSession()
 
+    init() {
+        CrashLogVault.bootstrap()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

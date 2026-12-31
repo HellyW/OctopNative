@@ -1002,3 +1002,198 @@ final class DeviceProbeTests: XCTestCase {
                 .contains("不支持此功能"))
     }
 }
+
+// MARK: - Crash record parsing (2026-12-31)
+
+final class CrashRecordKindTests: XCTestCase {
+    private func json(_ text: String) -> Data { Data(text.utf8) }
+
+    func testSignalAndExceptionParsing() {
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "signal-1767139200.json",
+                data: json(#"{"type":"signal","signal":"SIGTRAP"}"#)),
+            .signal)
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "exception-1767139200.json",
+                data: json(
+                    #"{"type":"exception","name":"NSInvalidArgumentException","stack":[]}"#
+                )),
+            .exception)
+        // 垃圾数据回退文件名前缀判定
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "signal-1.json", data: json("nope")),
+            .signal)
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "exception-1.json", data: json("nope")),
+            .exception)
+    }
+
+    func testMXDiagnosticParsing() {
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "mx-1-A1B2C3D4.json",
+                data: json(#"{"crashDiagnostics":[{"x":1}],"hangDiagnostics":[]}"#)),
+            .mxCrash)
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "mx-1-A1B2C3D4.json",
+                data: json(#"{"crashDiagnostics":[],"hangDiagnostics":[{"y":2}]}"#)),
+            .mxHang)
+        // 空载荷与垃圾数据都归为其他诊断
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "mx-1-A1B2C3D4.json",
+                data: json(#"{"timestampBegin":1}"#)),
+            .mxOther)
+        XCTAssertEqual(
+            CrashRecordKind.parse(
+                fileName: "mx-1-A1B2C3D4.json", data: json("nope")),
+            .mxOther)
+    }
+
+    func testEpochFromFileName() {
+        XCTAssertEqual(
+            CrashRecord.epoch(from: "mx-1767139200-AB12CD34.json"),
+            1_767_139_200)
+        XCTAssertEqual(
+            CrashRecord.epoch(from: "signal-1767139200.json"),
+            1_767_139_200)
+        XCTAssertEqual(CrashRecord.epoch(from: "exception-123.json"), 123)
+        XCTAssertNil(CrashRecord.epoch(from: "signal-crash.pending"))
+        XCTAssertNil(CrashRecord.epoch(from: "junk"))
+    }
+}
+
+// MARK: - Markdown parse cache / benchmark (2026-12-31)
+
+final class MarkdownParseCacheTests: XCTestCase {
+    /// 合成语料：每条消息 = 标题 + 长段落 + 两条列表项 + 代码块 + 一张表。
+    /// 段落长度超过缓存阈值（≥64B），其余内联块均短于阈值。
+    private static func makeCorpus(messageCount: Int) -> [String] {
+        (0..<messageCount).map { index in
+            let paragraph =
+                "这是第 \(index) 条消息的正文段落，用于基准测试："
+                + String(repeating: "内容行，", count: 12)
+                + "结尾。"
+            return """
+            ### 标题 \(index)
+            \(paragraph)
+            - 要点甲 \(index)
+            - 要点乙 \(index)
+            ```swift
+            let value = \(index)
+            print(value)
+            ```
+            | 列甲 \(index) | 列乙 \(index) |
+            | --- | --- |
+            | 值一 \(index) | 值二 \(index) |
+            """
+        }
+    }
+
+    /// 真实渲染路径喂给 attributed(_:) 的内联源文本。
+    private static func inlineInputs(of message: String) -> [String] {
+        MarkdownText.blocks(of: message).flatMap { block -> [String] in
+            switch block {
+            case .heading(_, let text): return [text]
+            case .paragraph(let text): return [text]
+            case .list(let items, _): return items
+            case .quote(let text): return [text]
+            case .table(let header, let rows):
+                return header + rows.flatMap { $0 }
+            case .code, .rule: return []
+            }
+        }
+    }
+
+    /// 确定性断言：语料每条消息恰有 1 个超过阈值的内联块（段落），
+    /// 冷解析全部未命中、热解析全部命中，计数严格相等（无时间断言，
+    /// CI 不抖动）。
+    func testColdAndWarmStatistics() {
+        MarkdownParseCache.removeAll()
+        MarkdownParseCache.resetStatistics()
+        let inputs = Self.makeCorpus(messageCount: 100)
+            .flatMap(Self.inlineInputs(of:))
+        let expectedCacheable = inputs.filter {
+            $0.utf8.count >= MarkdownParseCache.minCachedBytes
+        }.count
+        XCTAssertEqual(expectedCacheable, 100)
+
+        for input in inputs { _ = MarkdownText.attributed(input) }
+        XCTAssertEqual(MarkdownParseCache.statistics.misses, expectedCacheable)
+        XCTAssertEqual(MarkdownParseCache.statistics.hits, 0)
+
+        for input in inputs { _ = MarkdownText.attributed(input) }
+        XCTAssertEqual(MarkdownParseCache.statistics.hits, expectedCacheable)
+        XCTAssertEqual(MarkdownParseCache.statistics.misses, expectedCacheable)
+    }
+
+    func testShortInputsBypassCache() {
+        MarkdownParseCache.removeAll()
+        MarkdownParseCache.resetStatistics()
+        let short = "短文本"
+        _ = MarkdownText.attributed(short)
+        _ = MarkdownText.attributed(short)
+        XCTAssertEqual(MarkdownParseCache.statistics.hits, 0)
+        XCTAssertEqual(MarkdownParseCache.statistics.misses, 0)
+    }
+
+    /// 千条合成基准：冷 = 千条消息首屏解析（每轮清缓存），
+    /// 热 = 滚动重渲染（缓存全命中）。measure 仅记录耗时供对比，
+    /// 不做时间断言。
+    func testBenchmarkColdVsWarmParse() {
+        let inputs = Self.makeCorpus(messageCount: 1000)
+            .flatMap(Self.inlineInputs(of:))
+
+        measure {
+            MarkdownParseCache.removeAll()
+            for input in inputs { _ = MarkdownText.attributed(input) }
+        }
+        measure {
+            for input in inputs { _ = MarkdownText.attributed(input) }
+        }
+    }
+}
+
+// MARK: - Upload size gate (2026-12-31)
+
+final class UploadGateTests: XCTestCase {
+    private let mb = 1024 * 1024
+
+    func testPassesWhenLimitUnknownOrInvalid() {
+        // fail-open：端点缺失 / 请求失败 / 服务端给 0 → 不拦截
+        XCTAssertNil(
+            ChatViewModel.uploadRejectionMessage(dataBytes: 5 * mb, maxUploadBytes: nil))
+        XCTAssertNil(
+            ChatViewModel.uploadRejectionMessage(dataBytes: 5 * mb, maxUploadBytes: 0))
+        XCTAssertNil(
+            ChatViewModel.uploadRejectionMessage(
+                dataBytes: 5 * mb, maxUploadBytes: -8 * mb))
+    }
+
+    func testPassesAtOrBelowLimit() {
+        XCTAssertNil(
+            ChatViewModel.uploadRejectionMessage(
+                dataBytes: 25 * mb, maxUploadBytes: 25 * mb))
+        XCTAssertNil(
+            ChatViewModel.uploadRejectionMessage(
+                dataBytes: 1, maxUploadBytes: mb))
+    }
+
+    func testRejectsAboveLimitWithMBCaption() {
+        let message = ChatViewModel.uploadRejectionMessage(
+            dataBytes: 25 * mb + 1, maxUploadBytes: 25 * mb)
+        XCTAssertEqual(message, "文件超过服务端上传限制 25 MB，未添加。")
+    }
+
+    func testSubMegaByteLimitStillNamesOneMB() {
+        // bytes 上限不足 1 MB 时文案至少报 1 MB，不显示 0 MB
+        let message = ChatViewModel.uploadRejectionMessage(
+            dataBytes: 1024, maxUploadBytes: 512 * 1024)
+        XCTAssertEqual(message, "文件超过服务端上传限制 1 MB，未添加。")
+    }
+}

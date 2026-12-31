@@ -90,6 +90,10 @@ final class ChatViewModel: ObservableObject {
     /// that means the server lacks the endpoint (greyed picker).
     @Published private(set) var modelCatalogLoaded = false
     @Published private(set) var selectedModelRef: String?
+    /// Server upload cap in bytes from `/api/settings/upload`.
+    /// nil = endpoint missing / request failed: fail-open, the server
+    /// still rejects oversized uploads with its own error.
+    @Published private(set) var maxUploadBytes: Int?
     @Published private(set) var conversationMode: String
     @Published private(set) var reasoningMode: String
     /// Socket liveness for the header avatar. `ChatSocket.isConnected`
@@ -299,6 +303,7 @@ final class ChatViewModel: ObservableObject {
         connectSocket()
         startConnectionPoll()
         Task { await loadModelCatalog() }
+        Task { await loadUploadLimit() }
         await loadHistory()
         socket?.subscribe(threadId: thread.threadId)
         markRead()
@@ -789,6 +794,12 @@ final class ChatViewModel: ObservableObject {
     /// Uploads a picked file immediately; the chip shows progress and
     /// can be removed or retried before sending.
     func addAttachment(data: Data, filename: String, mediaType: String) {
+        if let message = Self.uploadRejectionMessage(
+            dataBytes: data.count, maxUploadBytes: maxUploadBytes
+        ) {
+            errorMessage = message
+            return
+        }
         let pending = PendingAttachment(
             id: UUID().uuidString, filename: filename,
             mediaType: mediaType, data: data, status: .uploading, uploaded: nil
@@ -835,6 +846,38 @@ final class ChatViewModel: ObservableObject {
                 pendingAttachments[index].status = .failed(error.localizedDescription)
             }
         }
+    }
+
+    // MARK: - Upload size gate
+
+    /// nil = 放行；非 nil = 拒选提示文案。纯函数供选择入口两处
+    /// （文件读入内存前、附件入队前）与单测共用。
+    nonisolated static func uploadRejectionMessage(
+        dataBytes: Int, maxUploadBytes: Int?
+    ) -> String? {
+        guard let maxUploadBytes, maxUploadBytes > 0 else { return nil }
+        guard dataBytes > maxUploadBytes else { return nil }
+        let mb = max(maxUploadBytes / (1024 * 1024), 1)
+        return "文件超过服务端上传限制 \(mb) MB，未添加。"
+    }
+
+    private struct UploadSettingsReply: Decodable {
+        var maxUploadMB: Int?
+        enum CodingKeys: String, CodingKey {
+            case maxUploadMB = "max_upload_mb"
+        }
+    }
+
+    /// 请求失败静默保持 nil（fail-open）：能力判定口径一致，
+    /// 网络错误不当作「服务端不支持」，超限最终由服务端兜底拒绝。
+    func loadUploadLimit() async {
+        guard let api else { return }
+        guard let reply: UploadSettingsReply = try? await api.send(
+            method: "GET", path: "/api/settings/upload", timeout: 4
+        ), let mb = reply.maxUploadMB, mb > 0 else {
+            return
+        }
+        maxUploadBytes = mb * 1024 * 1024
     }
 
     func send(text: String) {
