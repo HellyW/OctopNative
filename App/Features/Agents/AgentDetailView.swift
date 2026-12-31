@@ -93,6 +93,7 @@ struct AgentDetailView: View {
                     } else {
                         ForEach(toolSettings.toggles) { toggle in
                             Toggle(toggle.name, isOn: toggleBinding(toggle.name))
+                                .tint(Theme.switchOn)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     Button {
                                         setTool(toggle.name, enabled: !toggle.enabled)

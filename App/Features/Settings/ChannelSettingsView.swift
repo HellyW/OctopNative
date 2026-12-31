@@ -73,6 +73,7 @@ struct ChannelSettingsView: View {
 
             Section {
                 Toggle("自动切换提示", isOn: $session.showChannelNotice)
+                    .tint(Theme.switchOn)
             } footer: {
                 Text("通道自动切换时在顶部短暂显示提示。")
             }

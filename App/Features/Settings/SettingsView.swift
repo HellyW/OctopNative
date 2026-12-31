@@ -18,29 +18,37 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    HStack(spacing: Theme.spacingM) {
-                        AvatarView(
-                            name: session.user?.displayTitle ?? "?",
-                            imageURL: session.user?.avatarURL.flatMap {
-                                session.api?.absoluteURL(
-                                    serverRelativePath: $0)
-                            },
-                            size: 44,
-                            cornerRadius: Theme.radiusM
-                        )
-                        VStack(alignment: .leading, spacing: Theme.spacingXS) {
-                            Text(session.user?.displayTitle ?? "未登录")
-                                .font(.headline)
-                                .foregroundStyle(Theme.textPrimary)
-                            if let user = session.user {
-                                Text(user.username + (user.role.map { " · \($0)" } ?? ""))
-                                    .font(.subheadline)
-                                    .foregroundStyle(Theme.textSecondary)
+                    VStack(alignment: .leading, spacing: Theme.spacingS) {
+                        HStack(spacing: Theme.spacingM) {
+                            AvatarView(
+                                name: session.user?.displayTitle ?? "?",
+                                id: session.user?.id,
+                                imageURL: session.user?.avatarURL.flatMap {
+                                    session.api?.absoluteURL(
+                                        serverRelativePath: $0)
+                                },
+                                size: Theme.avatarRow
+                            )
+                            VStack(alignment: .leading, spacing: Theme.spacingXS) {
+                                Text(session.user?.displayTitle ?? "未登录")
+                                    .font(Typography.heading)
+                                    .foregroundStyle(Theme.textPrimary)
+                                if let user = session.user {
+                                    Text(user.username + (user.role.map { " · \($0)" } ?? ""))
+                                        .font(Typography.secondary)
+                                        .foregroundStyle(Theme.textSecondary)
+                                }
                             }
                         }
+                        ChannelSummaryLine(
+                            monitor: session.channelMonitor,
+                            kind: session.currentChannel,
+                            address: session.baseURL?.absoluteString ?? "—")
                     }
                     .padding(.vertical, Theme.spacingXS)
+                    .themeCard()
                 }
+                .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(
                     top: Theme.spacingS,
                     leading: Theme.screenMargin,
@@ -78,18 +86,8 @@ struct SettingsView: View {
                     NavigationLink {
                         ChannelSettingsView()
                     } label: {
-                        HStack(spacing: Theme.spacingM) {
-                            SettingsIconTile(systemImage: "network")
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("服务器通道")
-                                    .foregroundStyle(Theme.textPrimary)
-                                ChannelSummaryLine(
-                                    monitor: session.channelMonitor,
-                                    kind: session.currentChannel,
-                                    address: session.baseURL?.absoluteString ?? "—")
-                            }
-                        }
-                        .frame(minHeight: Theme.minTouchTarget)
+                        SettingsRow(icon: "network", title: "服务器通道")
+                            .frame(minHeight: Theme.minTouchTarget)
                     }
                     .swipeActions(edge: .leading, allowsFullSwipe: false) {
                         Button {
@@ -203,12 +201,8 @@ struct SettingsView: View {
         NavigationLink {
             destination()
         } label: {
-            HStack(spacing: Theme.spacingM) {
-                SettingsIconTile(systemImage: systemImage)
-                Text(title)
-                    .foregroundStyle(Theme.textPrimary)
-            }
-            .frame(minHeight: Theme.minTouchTarget)
+            SettingsRow(icon: systemImage, title: title)
+                .frame(minHeight: Theme.minTouchTarget)
         }
     }
 
@@ -224,24 +218,14 @@ struct SettingsView: View {
         return NavigationLink {
             destination()
         } label: {
-            HStack(spacing: Theme.spacingM) {
-                SettingsIconTile(
-                    systemImage: systemImage,
-                    isMuted: state == .unsupported)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(capability.title)
-                        .foregroundStyle(
-                            state == .unsupported
-                                ? Theme.textSecondary : Theme.textPrimary)
-                    if state == .unsupported {
-                        Text("当前服务端不支持，请升级服务端")
-                            .font(.caption)
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                }
-            }
-            .frame(minHeight: Theme.minTouchTarget)
-            .opacity(state == .unsupported ? 0.75 : 1.0)
+            SettingsRow(
+                icon: systemImage,
+                title: capability.title,
+                subtitle: state == .unsupported
+                    ? "当前服务端不支持，请升级服务端" : nil,
+                isMuted: state == .unsupported)
+                .frame(minHeight: Theme.minTouchTarget)
+                .opacity(state == .unsupported ? 0.75 : 1.0)
         }
     }
 
@@ -255,31 +239,22 @@ struct SettingsView: View {
                 ConnectAppsProbeView(
                     capabilities: session.capabilities, socket: socket)
             } label: {
-                HStack(spacing: Theme.spacingM) {
-                    SettingsIconTile(
-                        systemImage: "apps.iphone",
-                        isMuted: state != .supported)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("连接应用")
-                            .foregroundStyle(
-                                state.isGreyed
-                                    ? Theme.textSecondary
-                                    : Theme.textPrimary)
-                        if state != .supported {
-                            Text(state == .probing
-                                 ? "正在检测服务端支持情况…"
-                                 : "尚未证实服务端支持，点按探测")
-                                .font(.caption)
-                                .foregroundStyle(Theme.textTertiary)
+                SettingsRow(
+                    icon: "apps.iphone",
+                    title: "连接应用",
+                    subtitle: state != .supported
+                        ? (state == .probing
+                           ? "正在检测服务端支持情况…"
+                           : "尚未证实服务端支持，点按探测")
+                        : nil,
+                    isMuted: state != .supported,
+                    trailing: {
+                        if state == .probing {
+                            ProgressView().controlSize(.small)
                         }
-                    }
-                    Spacer()
-                    if state == .probing {
-                        ProgressView().controlSize(.small)
-                    }
-                }
-                .frame(minHeight: Theme.minTouchTarget)
-                .opacity(state.isGreyed ? 0.75 : 1.0)
+                    })
+                    .frame(minHeight: Theme.minTouchTarget)
+                    .opacity(state.isGreyed ? 0.75 : 1.0)
             }
         }
     }
@@ -326,7 +301,7 @@ private struct ChannelSummaryLine: View {
 
     var body: some View {
         Text(summary)
-            .font(.caption)
+            .font(Typography.caption)
             .foregroundStyle(Theme.textTertiary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             .truncationMode(.middle)
