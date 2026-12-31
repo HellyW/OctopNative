@@ -260,7 +260,7 @@ struct NewChatHoldRing: View {
         }
         .cardShadow()
         .scaleEffect(0.9 + 0.1 * progress)
-        .animation(.linear(duration: 0.05), value: progress)
+        .animation(Theme.strokeFollow(reduceMotion: reduceMotion), value: progress)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("长按创建新会话")
     }

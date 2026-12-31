@@ -1208,7 +1208,7 @@ private struct ChatContentView: View {
                         }
                     }
                     .animation(
-                        reduceMotion ? nil : .easeOut(duration: 0.12),
+                        Theme.levelFollow(reduceMotion: reduceMotion),
                         value: dictation.level
                     )
                     Text("松开结束，说话内容将转为文字")
@@ -1346,7 +1346,7 @@ private struct ChatContentView: View {
                     }
                 }
                 .animation(
-                    reduceMotion ? nil : .easeOut(duration: 0.12),
+                    Theme.levelFollow(reduceMotion: reduceMotion),
                     value: dictation.level
                 )
                 Text(elapsedText)

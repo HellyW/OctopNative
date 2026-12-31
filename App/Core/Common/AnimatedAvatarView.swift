@@ -203,7 +203,7 @@ struct ChatStatusLine: View {
     private func restartPulse() {
         pulsing = false
         guard mood.isActive, !reduceMotion else { return }
-        withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+        withAnimation(Theme.pulse(reduceMotion: reduceMotion)) {
             pulsing = true
         }
     }
