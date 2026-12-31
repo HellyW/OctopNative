@@ -86,7 +86,7 @@ struct ThreadDrawer: View {
 
     private var backdrop: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.32))
+            .fill(Theme.scrim)
             .ignoresSafeArea()
             .opacity(isPresented ? (1 - Double(effectiveOffset) / 340) : 0)
             .contentShape(Rectangle())

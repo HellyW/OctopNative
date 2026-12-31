@@ -1,75 +1,68 @@
 import SwiftUI
 import UIKit
 
-/// Semantic design tokens — one language for the whole app.
+/// Semantic design tokens — one language for the whole app. (v2)
 ///
-/// Source of truth is the OctopBot fork's design system
-/// (`src/theme/tokens.ts` + `palettes.ts`, Ardot design file):
-/// a monochrome "ink" identity on black/white alpha overlays, the
-/// iOS text-style ramp, continuous corners, hairline borders and
-/// near-invisible ambient shadows. Where the fork and Apple's HIG
-/// differ, HIG metrics win (44 pt targets, system text styles,
-/// inset-grouped lists) — the same rule the fork itself follows.
-/// Mainstream chat conventions (WeChat list density, Claude/ChatGPT
-/// reading measure) only tune spacing inside those tokens; nothing
-/// here invents a second palette.
+/// v2 keeps the ink system's discipline (hairline borders, continuous
+/// corners, system text styles, HIG metrics) and adds the brand layer:
+/// a deep-sea indigo accent reserved for primary actions, selection,
+/// links, the send key and unread badges — under ~5% of any screen.
+/// Neutrals form a four-layer ramp (light: white / near-white greys,
+/// dark: three near-black steps, never pure black), text is a solid
+/// four-step ramp with audited contrast (≥12 / 7 / 4.5 / 3), and
+/// status colours always ship with a soft wash for banners and chips.
 ///
 /// Views reference these names only. No hex, no ad-hoc opacity, no
 /// one-off radii in feature code — new values land here first.
 enum Theme {
-    // MARK: - Colour (fork tokens, light / dark pairs)
+    // MARK: - Colour (light / dark pairs)
 
-    /// Page background: white / pure black.
-    static let bg = dynamic(light: 0xFFFFFF, dark: 0x000000)
-    /// Inset-grouped list background (systemGroupedBackground).
-    static let groupedBg = dynamic(light: 0xF2F2F7, dark: 0x000000)
-    /// Card / grouped-row surface.
-    static let surface = dynamic(light: 0xFFFFFF, dark: 0x1C1C1E)
+    /// Page background: white / near-black indigo-grey.
+    static let bg = dynamic(light: 0xFFFFFF, dark: 0x0D0D10)
+    /// Inset-grouped list background (2% indigo-grey in light).
+    static let groupedBg = dynamic(light: 0xF4F4F8, dark: 0x0D0D10)
+    /// Card / grouped-row surface (dark: first raised step).
+    static let surface = dynamic(light: 0xFFFFFF, dark: 0x17181C)
     /// Surface on a tinted fill (segmented thumb, raised chip).
-    static let surfaceRaised = dynamic(light: 0xFFFFFF, dark: 0x2C2C2E)
-    /// Subtle fill: user bubble tint base, active row, code chip
-    /// (fork: black 4% / white 8%).
+    static let surfaceRaised = dynamic(light: 0xFAFAFC, dark: 0x202128)
+    /// Subtle fill: user bubble tint base, active row, code chip.
     static let overlaySubtle = dynamicAlpha(
         light: (0, 0, 0, 0.04), dark: (255, 255, 255, 0.08))
     /// Pressed-row highlight, one step stronger.
     static let overlayPressed = dynamicAlpha(
         light: (0, 0, 0, 0.08), dark: (255, 255, 255, 0.12))
-    /// Hairline container edge (fork: black 6% / white 12%).
+    /// Hairline container edge.
     static let borderSubtle = dynamicAlpha(
         light: (0, 0, 0, 0.06), dark: (255, 255, 255, 0.12))
-    /// Stronger hairline for floating controls (black 8% / white 14%).
+    /// Stronger hairline for floating controls.
     static let borderStrong = dynamicAlpha(
         light: (0, 0, 0, 0.08), dark: (255, 255, 255, 0.14))
     /// Control fill: search fields, segmented tracks (iOS system fill).
     static let fill = dynamicAlpha(
         light: (118, 118, 128, 0.12), dark: (118, 118, 128, 0.24))
+    /// Scrim under drawers and modals.
+    static let scrim = dynamicAlpha(
+        light: (0, 0, 0, 0.32), dark: (0, 0, 0, 0.45))
 
-    static let textPrimary = dynamic(light: 0x000000, dark: 0xFFFFFF)
-    static let textSecondary = dynamicAlpha(
-        light: (60, 60, 67, 0.60), dark: (235, 235, 245, 0.60))
-    /// Real small labels, still ≥4.5:1 on bg and surface (fork note).
-    static let textTertiary = dynamicAlpha(
-        light: (0, 0, 0, 0.55), dark: (255, 255, 255, 0.55))
-    static let textPlaceholder = dynamicAlpha(
-        light: (60, 60, 67, 0.30), dark: (235, 235, 245, 0.30))
-    /// Ink on an accent fill.
-    static let textInverse = dynamic(light: 0xFFFFFF, dark: 0x000000)
+    /// Text ramp: solid values, contrast audited against bg/surface.
+    /// ≥12 / 7 / 4.5 / 3 (WCAG), light and dark.
+    static let textPrimary = dynamic(light: 0x1A1B1E, dark: 0xF2F2F5)
+    static let textSecondary = dynamic(light: 0x48494F, dark: 0xB4B5BC)
+    static let textTertiary = dynamic(light: 0x6C6D74, dark: 0x8E8F98)
+    static let textPlaceholder = dynamic(light: 0x909197, dark: 0x6A6B75)
+    /// Ink on brand / destructive fills — constant white in both
+    /// modes (the accent stays saturated enough in dark).
+    static let textInverse = Color.white
 
-    /// The fork's default "ink" palette: near-black in light mode,
-    /// near-white in dark. The design is monochrome — colour is
-    /// reserved for status, never decoration.
-    static let accent = dynamic(light: 0x111827, dark: 0xF3F4F6)
-    /// Soft accent wash behind the user bubble / selected rows.
-    /// One step stronger than `overlaySubtle` so a bubble reads as a
-    /// bubble, not a smudge — with the ink palette this is a neutral
-    /// overlay, never a saturated tint.
+    /// Brand accent: deep-sea indigo. Primary buttons, selection,
+    /// links, send key, unread badges — accent colour, not decor.
+    static let accent = dynamic(light: 0x5B5BD6, dark: 0x7B7BE8)
+    /// Soft accent wash behind the user bubble / selected rows / tiles.
     static let accentSoft = dynamicAlpha(
-        light: (0, 0, 0, 0.06), dark: (255, 255, 255, 0.10))
-    /// Native control tint (iOS systemBlue): links, checkmarks,
-    /// carets — independent of the ink accent, as in the fork.
-    static let controlTint = dynamic(light: 0x007AFF, dark: 0x0A84FF)
-    /// Product-mark red (launch screen, unread emphasis).
+        light: (91, 91, 214, 0.10), dark: (123, 123, 232, 0.18))
+    /// Product-mark red: destructive emphasis and launch screen only.
     static let brand = dynamic(light: 0xE5383B, dark: 0xFF5C57)
+    /// Unread badge rides the brand accent.
     static let badge = accent
 
     static let destructive = dynamic(light: 0xD70015, dark: 0xFF6961)
@@ -81,20 +74,32 @@ enum Theme {
     static let success = dynamic(light: 0x248A3D, dark: 0x30D158)
     static let successSoft = dynamicAlpha(
         light: (36, 138, 61, 0.12), dark: (48, 209, 88, 0.16))
+    /// Neutral-informational status (connecting, hints).
+    static let info = dynamic(light: 0x3E70DB, dark: 0x6AA2F2)
+    static let infoSoft = dynamicAlpha(
+        light: (62, 112, 219, 0.10), dark: (106, 162, 242, 0.16))
     /// Native switch-on green, independent of accent.
     static let switchOn = dynamic(light: 0x34C759, dark: 0x30D158)
 
-    /// Ambient shadow under the composer (fork: black 5%, r32).
-    static let shadow = dynamicAlpha(
-        light: (0, 0, 0, 0.05), dark: (0, 0, 0, 0.40))
-    /// Lift under pills and chips (fork: black 3%, y4, r20).
-    static let shadowSoft = dynamicAlpha(
-        light: (0, 0, 0, 0.03), dark: (0, 0, 0, 0.30))
+    /// Card shadow: barely-there lift (dark keeps enough alpha to
+    /// read at all on the near-black ramp; layering there is led by
+    /// surface steps + hairlines).
+    static let shadowCard = dynamicAlpha(
+        light: (0, 0, 0, 0.04), dark: (0, 0, 0, 0.20))
+    /// Floating-layer shadow (sheets, composer, drawers).
+    static let shadowFloating = dynamicAlpha(
+        light: (0, 0, 0, 0.10), dark: (0, 0, 0, 0.28))
 
-    /// Legacy aliases kept so call sites read semantically.
+    // MARK: - Legacy aliases (transition only; removed after call
+    // sites migrate to the v2 names)
+
+    /// Former systemBlue control tint — now rides the brand accent.
+    static let controlTint = accent
     static let cardBackground = overlaySubtle
+    static let shadow = shadowFloating
+    static let shadowSoft = shadowCard
 
-    // MARK: - Spacing (fork ladder: 4 / 8 / 12 / 16 / 20 / 24 / 32)
+    // MARK: - Spacing (4 / 8 / 12 / 16 / 20 / 24 / 32)
 
     static let spacingXS: CGFloat = 4
     static let spacingS: CGFloat = 8
@@ -105,40 +110,46 @@ enum Theme {
     static let spacingXXXL: CGFloat = 32
     /// Leading/trailing screen margin on compact widths.
     static let screenMargin: CGFloat = 16
-    /// User-bubble insets (fork ChatPieces: 14 × 10 — one point
-    /// taller than the fork so the rounder 20 pt corners breathe).
+    /// User-bubble insets (14 × 10 so the 20 pt corners breathe).
     static let bubblePaddingH: CGFloat = 14
     static let bubblePaddingV: CGFloat = 10
 
-    // MARK: - Corner radii (continuous corners, modern chat scale)
+    // MARK: - Corner radii (ladder: 8 / 12 / 16 / 20 / 24)
 
-    static let radiusChip: CGFloat = 6
-    static let radiusPill: CGFloat = 10
+    /// Small controls, chips, icon tiles.
+    static let radiusControl: CGFloat = 8
+    /// Text fields and primary/secondary buttons.
     static let radiusField: CGFloat = 12
-    static let radiusCard: CGFloat = 14
-    static let radiusInput: CGFloat = 14
-    static let radiusActionCard: CGFloat = 16
+    /// Cards, tool cards, code blocks.
+    static let radiusCard: CGFloat = 16
+    /// Message bubbles.
     static let radiusBubble: CGFloat = 20
+    /// Bottom sheets and drawers.
     static let radiusSheet: CGFloat = 24
-    // Legacy scale, mapped onto the ladder.
-    static let radiusS: CGFloat = 10
-    static let radiusM: CGFloat = 14
-    static let radiusL: CGFloat = 20
+    /// Decorative stroke shapes (quote bars), not containers.
+    static let radiusStroke: CGFloat = 2
+    // Legacy names mapped onto the ladder.
+    static let radiusChip = radiusControl
+    static let radiusPill = radiusControl
+    static let radiusInput = radiusField
+    static let radiusActionCard = radiusCard
+    static let radiusS = radiusControl
+    static let radiusM = radiusCard
+    static let radiusL = radiusBubble
+    static let settingsIconRadius = radiusControl
 
     // MARK: - Layout
 
     /// HIG minimum touch target; smaller glyphs reach it via padding.
     static let minTouchTarget: CGFloat = 44
-    /// Conversation-row avatar (WeChat density).
-    static let avatarRow: CGFloat = 48
-    /// Extra leading for CJK message text: fork `reading` is body
-    /// 17/25 against the system 17/22, i.e. +3 line spacing.
+    /// Conversation-row avatar (WeChat density, v2 scale).
+    static let avatarRow: CGFloat = 56
+    /// Extra leading for CJK message text: body 17/22 plus 3 ≈ 1.45.
     static let readingLineSpacing: CGFloat = 3
-    /// Opacity of a control that cannot be used right now (fork 0.4).
+    /// Opacity of a control that cannot be used right now.
     static let disabledOpacity: Double = 0.4
-    /// Settings leading-icon tile: small quiet glyph on a fill.
+    /// Settings leading-icon tile: brand glyph on a soft accent wash.
     static let settingsIcon: CGFloat = 28
-    static let settingsIconRadius: CGFloat = 8
     /// Chat custom-header avatar (Muse-style centre identity).
     static let headerAvatar: CGFloat = 40
     /// Chat custom-header identity max width before truncation.
@@ -149,11 +160,19 @@ enum Theme {
     /// Dictation wave bars in the composer.
     static let dictationBarWidth: CGFloat = 3
 
-    // MARK: - Motion (fork: press 120 ms, state 200 ms, sheet 300 ms)
+    // MARK: - Motion
 
     /// One animation vocabulary for the whole app. Callers pass the
     /// environment's reduce-motion flag; motion collapses to a short
     /// fade (or nothing) instead of springs.
+    static func enter(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.25)
+    }
+
+    static func exit(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? .easeOut(duration: 0.12) : .easeIn(duration: 0.2)
+    }
+
     static func standard(reduceMotion: Bool) -> Animation? {
         reduceMotion
             ? .easeOut(duration: 0.12)
@@ -164,7 +183,7 @@ enum Theme {
         reduceMotion ? nil : .easeOut(duration: 0.2)
     }
 
-    /// Press feedback: near-imperceptible by design (fork 120 ms).
+    /// Press feedback: near-imperceptible by design (120 ms).
     static func press(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : .easeOut(duration: 0.12)
     }
@@ -173,6 +192,25 @@ enum Theme {
         reduceMotion
             ? .easeOut(duration: 0.12)
             : .spring(response: 0.32, dampingFraction: 0.9)
+    }
+
+    /// Ambient breathing (skeletons, idle indicators). Nil under
+    /// Reduce Motion so callers render the static end state.
+    static func pulse(reduceMotion: Bool) -> Animation? {
+        reduceMotion
+            ? nil
+            : .easeInOut(duration: 0.7).repeatForever(autoreversing: true)
+    }
+
+    /// High-frequency level tracking (waveforms, volume bars).
+    static func levelFollow(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.12)
+    }
+
+    /// Continuous stroke following (progress rings); a fade collapse
+    /// reads as a glitch here, so it survives Reduce Motion.
+    static func strokeFollow(reduceMotion: Bool) -> Animation? {
+        .linear(duration: 0.05)
     }
 
     // MARK: - Dynamic colour plumbing
@@ -211,8 +249,8 @@ private extension UIColor {
 }
 
 extension View {
-    /// Card surface: soft overlay fill + hairline edge. The fork's
-    /// cards are defined by the hairline, not by a grey block.
+    /// Card surface: soft overlay fill + hairline edge. Cards are
+    /// defined by the hairline, not by a grey block.
     func themeCard(radius: CGFloat = Theme.radiusCard) -> some View {
         background(
             Theme.overlaySubtle,
@@ -224,9 +262,9 @@ extension View {
         }
     }
 
-    /// Raised surface (sheets, floating cards): solid surface,
-    /// hairline, ambient shadow.
-    func themeRaisedCard(radius: CGFloat = Theme.radiusActionCard) -> some View {
+    /// Raised surface (sheets, floating cards, composer): solid
+    /// surface, hairline, floating shadow.
+    func themeRaisedCard(radius: CGFloat = Theme.radiusCard) -> some View {
         background(
             Theme.surface,
             in: RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -235,7 +273,17 @@ extension View {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
-        .shadow(color: Theme.shadowSoft, radius: 20, x: 0, y: 4)
+        .floatingShadow()
+    }
+
+    /// Card-tier ambient shadow (barely-there lift).
+    func cardShadow() -> some View {
+        shadow(color: Theme.shadowCard, radius: 8, x: 0, y: 2)
+    }
+
+    /// Floating-tier shadow (sheets, composer, drawers).
+    func floatingShadow() -> some View {
+        shadow(color: Theme.shadowFloating, radius: 24, x: 0, y: 8)
     }
 
     /// Hairline ring for circular floating controls over material.
@@ -255,7 +303,6 @@ extension View {
 
 /// Press feedback shared by round buttons (send, call controls):
 /// a slight scale + dim while pressed, removed under Reduce Motion.
-/// Fork `PressableScale`: 120 ms, dim is the primary signal.
 struct PressableButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -274,8 +321,9 @@ extension ButtonStyle where Self == PressableButtonStyle {
     static var pressable: PressableButtonStyle { PressableButtonStyle() }
 }
 
-/// Primary action: ink fill, inverse label, continuous 12 pt corners.
-/// One filled button per screen; everything else is secondary/plain.
+/// Primary action: brand fill, white label, continuous 12 pt corners,
+/// 50 pt tall. One filled button per screen; everything else is
+/// secondary/plain.
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
@@ -284,11 +332,11 @@ struct PrimaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.body.weight(.semibold))
             .foregroundStyle(Theme.textInverse)
-            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget + 4)
+            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget + 6)
             .background(
                 Theme.accent,
                 in: RoundedRectangle(
-                    cornerRadius: Theme.radiusInput, style: .continuous)
+                    cornerRadius: Theme.radiusField, style: .continuous)
             )
             .opacity(
                 !isEnabled
@@ -316,16 +364,16 @@ struct SecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.body.weight(.medium))
             .foregroundStyle(Theme.textPrimary)
-            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget + 4)
+            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget + 6)
             .background(
                 configuration.isPressed
                     ? Theme.overlayPressed : Theme.overlaySubtle,
                 in: RoundedRectangle(
-                    cornerRadius: Theme.radiusInput, style: .continuous)
+                    cornerRadius: Theme.radiusField, style: .continuous)
             )
             .overlay {
                 RoundedRectangle(
-                    cornerRadius: Theme.radiusInput, style: .continuous)
+                    cornerRadius: Theme.radiusField, style: .continuous)
                     .strokeBorder(Theme.borderSubtle, lineWidth: 1)
             }
             .opacity(isEnabled ? 1.0 : Theme.disabledOpacity)
@@ -340,10 +388,9 @@ extension ButtonStyle where Self == SecondaryButtonStyle {
     static var secondaryAction: SecondaryButtonStyle { SecondaryButtonStyle() }
 }
 
-/// Settings-style leading icon: a small quiet glyph on a
-/// near-invisible fill. No colored blocks — the row text carries the
-/// hierarchy; muted state greys the glyph for proven-unsupported
-/// capabilities.
+/// Settings-style leading icon: brand glyph on a soft accent wash —
+/// the single-hue tile rule (no rainbow tiles). Muted state greys the
+/// glyph for proven-unsupported capabilities.
 struct SettingsIconTile: View {
     var systemImage: String
     var isMuted: Bool = false
@@ -351,13 +398,12 @@ struct SettingsIconTile: View {
     var body: some View {
         Image(systemName: systemImage)
             .font(.footnote.weight(.medium))
-            .foregroundStyle(isMuted ? Theme.textTertiary : Theme.textSecondary)
+            .foregroundStyle(isMuted ? Theme.textTertiary : Theme.accent)
             .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
             .background(
-                Theme.fill,
+                isMuted ? Theme.fill : Theme.accentSoft,
                 in: RoundedRectangle(
-                    cornerRadius: Theme.settingsIconRadius,
-                    style: .continuous)
+                    cornerRadius: Theme.radiusControl, style: .continuous)
             )
             .accessibilityHidden(true)
     }
