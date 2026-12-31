@@ -1,0 +1,71 @@
+import SwiftUI
+
+/// Shared text field: 50 pt quiet fill block with a brand focus ring.
+/// One implementation for every sign-in / server / MFA input so the
+/// keyboard experience is identical across screens.
+struct FormTextField: View {
+    var title: String?
+    var placeholder: String
+    @Binding var text: String
+    var isSecure: Bool = false
+    var keyboard: UIKeyboardType = .default
+    var contentType: UITextContentType?
+    var autocapitalization: TextInputAutocapitalization?
+    var submitLabel: SubmitLabel = .done
+    var onSubmit: (() -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
+
+    @FocusState private var isFieldFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.spacingXS) {
+            if let title {
+                Text(title)
+                    .font(Typography.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            field
+                .focused($isFieldFocused)
+                .padding(.horizontal, Theme.spacingM)
+                .frame(minHeight: Theme.minTouchTarget + 6)
+                .background(
+                    Theme.fill,
+                    in: RoundedRectangle(
+                        cornerRadius: Theme.radiusField, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: Theme.radiusField, style: .continuous)
+                        .strokeBorder(
+                            isFieldFocused ? Theme.accent : Theme.borderSubtle,
+                            lineWidth: isFieldFocused ? 1.5 : 1
+                        )
+                        .animation(
+                            Theme.quick(reduceMotion: reduceMotion),
+                            value: isFieldFocused
+                        )
+                }
+                .onChange(of: isFieldFocused) { _, newValue in
+                    onFocusChange?(newValue)
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        if isSecure {
+            SecureField(placeholder, text: $text)
+                .submitLabel(submitLabel)
+                .onSubmit { onSubmit?() }
+        } else {
+            TextField(placeholder, text: $text)
+                .keyboardType(keyboard)
+                .textContentType(contentType)
+                .textInputAutocapitalization(autocapitalization)
+                .autocorrectionDisabled()
+                .submitLabel(submitLabel)
+                .onSubmit { onSubmit?() }
+        }
+    }
+}

@@ -62,6 +62,7 @@ enum AvatarMood: Equatable {
 struct AnimatedAvatarView: View {
     var mood: AvatarMood
     var fallbackName: String
+    var fallbackID: String?
     var fallbackImageURL: URL?
     var size: CGFloat = 56
 
@@ -72,6 +73,7 @@ struct AnimatedAvatarView: View {
             if reduceMotion {
                 AvatarView(
                     name: fallbackName,
+                    id: fallbackID,
                     imageURL: fallbackImageURL,
                     size: size,
                     cornerRadius: size / 2

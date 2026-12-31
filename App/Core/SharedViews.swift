@@ -11,7 +11,7 @@ struct LoadingStateView: View {
         VStack(spacing: Theme.spacingM) {
             ProgressView()
             Text(text)
-                .font(.subheadline)
+                .font(Typography.secondary)
                 .foregroundStyle(Theme.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -19,52 +19,66 @@ struct LoadingStateView: View {
     }
 }
 
+/// Uniform empty state: line-art glyph on a quiet disc, title,
+/// explanation and an optional action. Keeps every list speaking the
+/// same language instead of blank boards.
 struct EmptyStateView: View {
     var title: String
     var systemImage: String
     var message: String
+    var actionTitle: String?
+    var action: (() -> Void)?
 
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: systemImage)
-                .foregroundStyle(Theme.textSecondary)
-        } description: {
-            Text(message)
-                .foregroundStyle(Theme.textTertiary)
+        VStack(spacing: Theme.spacingM) {
+            ZStack {
+                Circle()
+                    .fill(Theme.overlaySubtle)
+                    .frame(width: 76, height: 76)
+                Image(systemName: systemImage)
+                    .font(.largeTitle)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.bottom, Theme.spacingXS)
+            VStack(spacing: Theme.spacingXS) {
+                Text(title)
+                    .font(Typography.title)
+                    .foregroundStyle(Theme.textPrimary)
+                Text(message)
+                    .font(Typography.caption)
+                    .foregroundStyle(Theme.textTertiary)
+                    .multilineTextAlignment(.center)
+            }
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.secondaryAction)
+                    .frame(maxWidth: 260)
+                    .padding(.top, Theme.spacingS)
+            }
         }
+        .padding(Theme.spacingXXL)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
 /// Inline error banner for list screens (keeps already-loaded content
-/// visible instead of replacing it with an alert).
+/// visible instead of replacing it with an alert). Thin wrapper over
+/// the shared banner so all notices share one implementation.
 struct ErrorBannerView: View {
     var message: String
     var onRetry: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .top, spacing: Theme.spacingS) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Theme.warning)
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(Theme.textPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        InfoBanner(
+            icon: "exclamationmark.triangle.fill",
+            text: message,
+            tone: .warning
+        ) {
             if let onRetry {
                 Button("重试", action: onRetry)
-                    .font(.footnote.bold())
+                    .font(Typography.caption.bold())
             }
-        }
-        .padding(Theme.spacingM)
-        .background(
-            Theme.warningBackground,
-            in: RoundedRectangle(
-                cornerRadius: Theme.radiusCard, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(
-                cornerRadius: Theme.radiusCard, style: .continuous)
-                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
     }
 }

@@ -1,14 +1,48 @@
 import SwiftUI
 
+/// Stable placeholder colour pair for an identity, hashed from its id
+/// (djb2 over UTF-8) so the same expert always lands on the same
+/// harmonious wash. Six indigo-adjacent families; dark mode gets its
+/// own deeper pair, not an inversion.
+enum AvatarPalette {
+    static func color(for id: String) -> (bg: Color, fg: Color) {
+        var hash: UInt64 = 5381
+        for byte in id.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        let palettes: [(lightBg: Int, lightFg: Int, darkBg: Int, darkFg: Int)] = [
+            (0xE9E9FB, 0x4646C0, 0x2B2B4F, 0xABABF2), // indigo
+            (0xE1EDFB, 0x2E62B6, 0x20334C, 0x8CBAF0), // blue
+            (0xDFF1EE, 0x1E7568, 0x1D3734, 0x79C6BB), // teal
+            (0xEFE8FA, 0x7747BC, 0x322A4A, 0xBC9BE9), // violet
+            (0xF9E8ED, 0xAC4469, 0x432A36, 0xE592AC), // rose
+            (0xF9EFE0, 0x9C6B18, 0x40321D, 0xD9AC67), // amber
+        ]
+        let p = palettes[Int(hash % UInt64(palettes.count))]
+        return (
+            bg: Theme.dynamic(light: p.lightBg, dark: p.darkBg),
+            fg: Theme.dynamic(light: p.lightFg, dark: p.darkFg)
+        )
+    }
+}
+
 /// Expert / user avatar: remote icon when available, otherwise the
-/// first character on an accent tile (WeChat-style rounded square).
-/// One implementation for the conversation list, expert detail,
-/// settings header and the call screen.
+/// first character on a hashed wash tile (WeChat-style rounded
+/// square, 28% of the edge). One implementation for the conversation
+/// list, expert detail, settings header and the call screen — the
+/// same identity keeps the same colour everywhere.
 struct AvatarView: View {
     var name: String
+    var id: String?
     var imageURL: URL?
     var size: CGFloat = 48
-    var cornerRadius: CGFloat = Theme.radiusS
+    /// nil → rounded square at 28% of the edge; pass `size / 2` for
+    /// circular contexts (call screen).
+    var cornerRadius: CGFloat?
+
+    private var effectiveRadius: CGFloat {
+        cornerRadius ?? size * 0.28
+    }
 
     var body: some View {
         Group {
@@ -26,24 +60,25 @@ struct AvatarView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(
+            cornerRadius: effectiveRadius, style: .continuous))
         .accessibilityHidden(true)
     }
 
     private var initialTile: some View {
-        // Fork AgentAvatar fallback: soft overlay tile, ink initial
-        // at 42% of the tile — no saturated colour block.
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Theme.overlaySubtle)
+        let colors = AvatarPalette.color(for: id ?? name)
+        return RoundedRectangle(
+            cornerRadius: effectiveRadius, style: .continuous)
+            .fill(colors.bg)
             .overlay {
                 Text(String(name.prefix(1)))
                     .font(.system(
                         size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(colors.fg)
             }
             .overlay {
                 RoundedRectangle(
-                    cornerRadius: cornerRadius, style: .continuous)
+                    cornerRadius: effectiveRadius, style: .continuous)
                     .strokeBorder(Theme.borderSubtle, lineWidth: 1)
             }
     }
@@ -56,7 +91,7 @@ struct UnreadBadge: View {
     var body: some View {
         if count > 0 {
             Text(count > 99 ? "99+" : String(count))
-                .font(.caption2.weight(.semibold))
+                .font(Typography.micro.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(Theme.textInverse)
                 .padding(.horizontal, count > 9 ? 6 : 5)
@@ -102,5 +137,18 @@ enum ChatTimeFormatter {
             return dayFormatter.string(from: date)
         }
         return yearFormatter.string(from: date)
+    }
+
+    /// "今天 09:30" style separator stamp for the chat stream.
+    static func separatorString(from date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "今天 " + timeFormatter.string(from: date)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) {
+            return "昨天 " + timeFormatter.string(from: date)
+        }
+        return dayFormatter.string(from: date) + " " + timeFormatter.string(from: date)
     }
 }

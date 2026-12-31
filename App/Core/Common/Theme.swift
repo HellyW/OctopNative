@@ -215,7 +215,9 @@ enum Theme {
 
     // MARK: - Dynamic colour plumbing
 
-    private static func dynamic(light: Int, dark: Int) -> Color {
+    /// Dynamic light/dark pair builder — also used by palette
+    /// helpers (avatar hash colours) outside this file.
+    static func dynamic(light: Int, dark: Int) -> Color {
         Color(uiColor: UIColor { traits in
             UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light)
         })
