@@ -171,10 +171,33 @@ final class ChatViewModel: ObservableObject {
         reasoningMode = thread.reasoningMode ?? "auto"
     }
 
-    /// The session arrives via the environment, after init.
+    /// The session arrives via the environment, after init. Kept
+    /// weak: channel switches replace `session.api`, so `api` must
+    /// be re-captured through the session instead of going stale.
+    private weak var session: AppSession?
+
     func attach(session: AppSession) {
+        self.session = session
         api = session.api
         cache = session.cache
+    }
+
+    /// 通道切换（ChatView 监听 session.channelEpoch）：换绑 api/cache
+    /// 并重建 socket。先停旧帧循环与旧 socket（防双帧循环）；历史走
+    /// loadHistory merge 校准 turn 状态；QueueGate 扣住、绝不重发
+    /// user_turn（F15，与 resyncAfterReconnect 同语义）。
+    func handleChannelSwitch(session: AppSession) {
+        guard session.api !== api else { return }
+        frameTask?.cancel()
+        frameTask = nil
+        socket?.disconnect()
+        socket = nil
+        api = session.api
+        cache = session.cache
+        guard didStart else { return }
+        connectSocket()
+        socket?.subscribe(threadId: thread.threadId)
+        Task { await loadHistory() }
     }
 
     var canSend: Bool {
@@ -406,6 +429,9 @@ final class ChatViewModel: ObservableObject {
         }
         socket.onReconnect = { [weak self] in
             self?.resyncAfterReconnect()
+        }
+        socket.onReconnectFailure = { [weak self] attempt in
+            self?.session?.channelMonitor.noteSocketReconnectFailure(attempt: attempt)
         }
         socket.connect()
         frameTask = Task { [weak self] in

@@ -195,6 +195,9 @@ private struct ChatContentView: View {
             draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
             await viewModel.start()
         }
+        .onChange(of: session.channelEpoch) { _, _ in
+            viewModel.handleChannelSwitch(session: session)
+        }
         .onDisappear {
             dictation.stop()
             ttsPlayer.stop()

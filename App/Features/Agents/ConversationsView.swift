@@ -93,6 +93,9 @@ struct ConversationsView: View {
             .onChange(of: session.unreadRefreshToken) { _, _ in
                 Task { await load() }
             }
+            .onChange(of: session.channelEpoch) { _, _ in
+                Task { await load() }
+            }
             .errorAlert(errorAlertBinding)
             .task { await load() }
         }

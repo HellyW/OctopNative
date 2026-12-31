@@ -58,6 +58,11 @@ final class APIClient {
     let baseURL: URL
     private(set) var token: String?
     var onTokenRenewed: (@MainActor (String) -> Void)?
+    /// Transport verdict per request: true once an HTTP response
+    /// arrived (≥400 still proves the link), false on network-layer
+    /// failure. Feeds the channel monitor's failure counter; never
+    /// reports business errors as link failures.
+    var onTransportResult: (@MainActor (Bool) -> Void)?
 
     private let session: URLSession
 
@@ -208,11 +213,14 @@ final class APIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            onTransportResult?(false)
             throw APIError.transport(error)
         }
         guard let http = response as? HTTPURLResponse else {
+            onTransportResult?(false)
             throw APIError(status: 0, code: "NETWORK", message: "服务器无响应")
         }
+        onTransportResult?(true)
         handleRenewal(http)
         if http.statusCode >= 400 {
             throw APIError.parse(status: http.statusCode, data: data)

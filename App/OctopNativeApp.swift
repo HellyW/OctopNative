@@ -61,8 +61,42 @@ struct RootView: View {
             Theme.standard(reduceMotion: reduceMotion),
             value: session.state
         )
+        .overlay(alignment: .top) {
+            ChannelNoticeView(text: session.channelNotice)
+                .animation(
+                    Theme.standard(reduceMotion: reduceMotion),
+                    value: session.channelNotice
+                )
+        }
         .onChange(of: scenePhase) { _, phase in
             session.isForeground = phase == .active
+        }
+    }
+}
+
+/// 通道自动切换的顶部轻提示：中性色胶囊，2s 由 AppSession 自动清除
+/// （§10.2 开关关闭时不出现）。区别于 ErrorBannerView 的红色语义。
+struct ChannelNoticeView: View {
+    let text: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let text {
+            Label(text, systemImage: "arrow.triangle.branch")
+                .font(.footnote)
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, Theme.spacingM)
+                .padding(.vertical, Theme.spacingS)
+                .background(
+                    Capsule().fill(Theme.overlaySubtle)
+                )
+                .overlay(Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1))
+                .padding(.top, Theme.spacingS)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .top).combined(with: .opacity)
+                )
         }
     }
 }

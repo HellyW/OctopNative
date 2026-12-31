@@ -34,6 +34,10 @@ final class ChatSocket {
     /// Fired when a dropped socket reconnects (not on first connect),
     /// so the owner can re-sync turn status and history.
     var onReconnect: (() -> Void)?
+    /// Fired after each failed reconnect attempt (attempt ≥ 1); the
+    /// channel monitor uses it to trigger a re-probe. Reset to 0 on
+    /// any inbound frame alongside `reconnectAttempt`.
+    var onReconnectFailure: ((Int) -> Void)?
     private var hasConnectedOnce = false
 
     private func setState(_ newState: ChatConnectionState) {
@@ -178,6 +182,7 @@ final class ChatSocket {
     private func scheduleReconnect() {
         guard !intentionalClose else { return }
         reconnectAttempt += 1
+        onReconnectFailure?(reconnectAttempt)
         let attempt = reconnectAttempt
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in

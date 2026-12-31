@@ -75,12 +75,23 @@ struct SettingsView: View {
                 }
 
                 Section("服务器") {
-                    LabeledContent("地址") {
-                        Text(session.baseURL?.absoluteString ?? "—")
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(
-                                dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                            .truncationMode(.middle)
+                    NavigationLink {
+                        ChannelSettingsView()
+                    } label: {
+                        HStack(spacing: Theme.spacingM) {
+                            SettingsIconTile(systemImage: "network")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("服务器通道")
+                                    .foregroundStyle(Theme.textPrimary)
+                                Text(channelSummary)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .lineLimit(
+                                        dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        .frame(minHeight: Theme.minTouchTarget)
                     }
                     .swipeActions(edge: .leading, allowsFullSwipe: false) {
                         Button {
@@ -273,6 +284,15 @@ struct SettingsView: View {
                 .opacity(state.isGreyed ? 0.75 : 1.0)
             }
         }
+    }
+
+    /// 通道摘要行：当前通道 + 延迟 + 当前生效地址。
+    private var channelSummary: String {
+        let address = session.baseURL?.absoluteString ?? "—"
+        guard let kind = session.currentChannel else { return address }
+        let latency = session.channelMonitor.lastResults[kind]?.latencyMS
+        let suffix = latency.map { " · \($0)ms" } ?? ""
+        return "\(kind.label)\(suffix) · \(address)"
     }
 
     private func copyServerAddress() {

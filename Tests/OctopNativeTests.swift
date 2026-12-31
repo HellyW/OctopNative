@@ -1197,3 +1197,297 @@ final class UploadGateTests: XCTestCase {
         XCTAssertEqual(message, "文件超过服务端上传限制 1 MB，未添加。")
     }
 }
+
+// MARK: - Dual-channel routing logic (2026-12-31)
+
+final class ServerProfileLogicTests: XCTestCase {
+    private static func probed(
+        _ intranetOk: Bool,
+        _ extranetOk: Bool
+    ) -> [ChannelKind: ChannelProbeResult] {
+        [
+            .intranet: intranetOk
+                ? .reachable(.intranet, latencyMS: 5)
+                : .failed(.intranet, errorText: "无法连接"),
+            .extranet: extranetOk
+                ? .reachable(.extranet, latencyMS: 50)
+                : .failed(.extranet, errorText: "无法连接"),
+        ]
+    }
+
+    private static func route(
+        _ mode: ChannelMode,
+        configured: [ChannelKind] = [.intranet, .extranet],
+        probed: [ChannelKind: ChannelProbeResult],
+        current: ChannelKind?
+    ) -> ChannelKind? {
+        ServerProfileLogic.route(
+            mode: mode, configured: configured, probed: probed, current: current)
+    }
+
+    func testRouteAutoPrefersIntranet() {
+        XCTAssertEqual(
+            Self.route(.auto, probed: Self.probed(true, true), current: .extranet),
+            .intranet)
+        // 目标 == current → nil（不重连）
+        XCTAssertNil(
+            Self.route(.auto, probed: Self.probed(true, true), current: .intranet))
+    }
+
+    func testRouteFallsBackToExtranetWhenIntranetDown() {
+        XCTAssertEqual(
+            Self.route(.auto, probed: Self.probed(false, true), current: .intranet),
+            .extranet)
+    }
+
+    func testRouteKeepsCurrentWhenAllDown() {
+        // 全不通 → nil：保持当前连接、离线渲染，不产生切换决策
+        XCTAssertNil(
+            Self.route(.auto, probed: Self.probed(false, false), current: .extranet))
+        XCTAssertNil(
+            Self.route(.auto, probed: Self.probed(false, false), current: nil))
+    }
+
+    func testRouteIgnoresProbeInLockedMode() {
+        // 锁定模式无视探测结果（失败也返回锁定通道，由调用方报不可用）
+        XCTAssertEqual(
+            Self.route(.extranet, probed: Self.probed(true, false), current: .intranet),
+            .extranet)
+        XCTAssertNil(
+            Self.route(.extranet, probed: Self.probed(true, false), current: .extranet))
+    }
+
+    func testRouteSkipsUnconfiguredChannels() {
+        // 外网未配置 → 即便内网不通也不能选外网
+        XCTAssertNil(
+            Self.route(
+                .auto, configured: [.intranet],
+                probed: Self.probed(false, true), current: nil))
+    }
+
+    func testGuessChannelPrivateIPv4Ranges() {
+        for host in ["10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255",
+                     "192.168.5.15", "100.64.0.1", "100.127.255.255", "127.0.0.1"] {
+            XCTAssertEqual(
+                ServerProfileLogic.guessChannel(host: host), .intranet, host)
+        }
+        // 越界归公网
+        for host in ["100.128.0.1", "172.32.0.1", "172.15.0.1", "11.0.0.1"] {
+            XCTAssertEqual(
+                ServerProfileLogic.guessChannel(host: host), .extranet, host)
+        }
+    }
+
+    func testGuessChannelHostnamesAndIPv6() {
+        XCTAssertEqual(ServerProfileLogic.guessChannel(host: "nas"), .intranet)
+        XCTAssertEqual(ServerProfileLogic.guessChannel(host: "foo.local"), .intranet)
+        XCTAssertEqual(ServerProfileLogic.guessChannel(host: "localhost"), .intranet)
+        XCTAssertEqual(ServerProfileLogic.guessChannel(host: "::1"), .intranet)
+        XCTAssertEqual(ServerProfileLogic.guessChannel(host: "fd00::5"), .intranet)
+        XCTAssertEqual(
+            ServerProfileLogic.guessChannel(host: "octop.example.com"), .extranet)
+        XCTAssertEqual(
+            ServerProfileLogic.guessChannel(host: "8.8.8.8"), .extranet)
+        XCTAssertEqual(ServerProfileLogic.guessChannel(host: ""), .extranet)
+    }
+
+    func testNeedsPlaintextWarning() {
+        XCTAssertTrue(ServerProfileLogic.needsPlaintextWarning(
+            kind: .extranet, urlString: "http://octop.example.com"))
+        XCTAssertFalse(ServerProfileLogic.needsPlaintextWarning(
+            kind: .extranet, urlString: "https://octop.example.com"))
+        // 内网明文不提示（局域网无中间链路威胁模型）
+        XCTAssertFalse(ServerProfileLogic.needsPlaintextWarning(
+            kind: .intranet, urlString: "http://192.168.5.15:18088"))
+    }
+
+    func testMigratingClassifiesLegacyAddress() {
+        let legacy = ServerProfile.migrating(
+            legacyBaseURLString: "http://192.168.5.15:18088", id: UUID())
+        XCTAssertEqual(legacy.intranetURL, "http://192.168.5.15:18088")
+        XCTAssertNil(legacy.extranetURL)
+        XCTAssertEqual(legacy.mode, .auto)
+        XCTAssertEqual(legacy.name, "192.168.5.15")
+
+        let external = ServerProfile.migrating(
+            legacyBaseURLString: "octop.example.com", id: UUID())
+        XCTAssertNil(external.intranetURL)
+        XCTAssertEqual(external.extranetURL, "https://octop.example.com")
+        XCTAssertEqual(external.name, "octop.example.com")
+    }
+
+    func testProfilePersistenceRoundTrip() {
+        let suite = "test.serverprofile.roundtrip"
+        UserDefaults().removePersistentDomain(forName: suite)
+        let defaults = UserDefaults(suiteName: suite)!
+        let profile = ServerProfile(
+            id: UUID(), name: "nas",
+            intranetURL: "http://192.168.5.15:18088",
+            extranetURL: "https://octop.example.com", mode: .extranet)
+        ServerProfile.save(profile, defaults: defaults)
+        XCTAssertEqual(ServerProfile.load(defaults: defaults), profile)
+    }
+}
+
+// MARK: - Channel monitor failure counting & cooldown (2026-12-31)
+
+@MainActor
+final class ChannelMonitorTests: XCTestCase {
+    private static let testProfile = ServerProfile(
+        id: UUID(), name: "test",
+        intranetURL: "http://192.168.5.15:18088",
+        extranetURL: "https://octop.example.com")
+
+    private func makeMonitor(
+        probe: @escaping @MainActor (ChannelKind, URL) async -> ChannelProbeResult,
+        cooldownSeconds: Double = 0
+    ) -> ChannelMonitor {
+        ChannelMonitor(
+            probe: probe,
+            debounceSeconds: 0.01,
+            cooldownSeconds: cooldownSeconds,
+            transportFailureThreshold: 2,
+            socketFailureThreshold: 3)
+    }
+
+    func testTransportFailuresTriggerProbe() async throws {
+        var probeCount = 0
+        let probed = expectation(description: "both channels probed")
+        let monitor = makeMonitor { kind, _ in
+            probeCount += 1
+            if probeCount == 2 { probed.fulfill() }
+            return .reachable(kind, latencyMS: 5)
+        }
+        monitor.attach(profile: Self.testProfile, current: .intranet)
+        monitor.noteTransportResult(false)
+        monitor.noteTransportResult(false)
+        try await fulfillment(of: [probed], timeout: 2)
+    }
+
+    func testTransportSuccessResetsCounter() async throws {
+        var probeCount = 0
+        let monitor = makeMonitor { kind, _ in
+            probeCount += 1
+            return .reachable(kind, latencyMS: 5)
+        }
+        monitor.attach(profile: Self.testProfile, current: .intranet)
+        monitor.noteTransportResult(false)
+        monitor.noteTransportResult(true)   // 清零
+        monitor.noteTransportResult(false)  // 计数 1，未达阈值
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(probeCount, 0)
+    }
+
+    func testSocketFailuresTriggerProbe() async throws {
+        var probeCount = 0
+        let probed = expectation(description: "probe after 3 socket failures")
+        let monitor = makeMonitor { kind, _ in
+            probeCount += 1
+            if probeCount >= 1 { probed.fulfill() }
+            return .reachable(kind, latencyMS: 5)
+        }
+        monitor.attach(profile: Self.testProfile, current: .intranet)
+        monitor.noteSocketReconnectFailure(attempt: 1)
+        monitor.noteSocketReconnectFailure(attempt: 2)
+        monitor.noteSocketReconnectFailure(attempt: 3)
+        try await fulfillment(of: [probed], timeout: 2)
+    }
+
+    func testCooldownSuppressesAutoDecisionManualBypasses() async throws {
+        var decisions: [ChannelKind] = []
+        var probeCount = 0
+        let manualDecision = expectation(description: "manual decision")
+        let monitor = makeMonitor(
+            probe: { kind, _ in
+                probeCount += 1
+                return .reachable(kind, latencyMS: 5)
+            },
+            cooldownSeconds: 0.3)
+        monitor.attach(profile: Self.testProfile, current: .extranet)
+        monitor.onRouteDecision = { kind, reason in
+            decisions.append(kind)
+            if reason == .manual { manualDecision.fulfill() }
+        }
+        monitor.probeNow(reason: .manual)
+        try await fulfillment(of: [manualDecision], timeout: 2)
+        XCTAssertEqual(decisions, [.intranet])
+
+        // 冷却期内自动决策不发射（模拟自动切换后 current 回填又复位）
+        monitor.setCurrentChannel(.intranet)
+        monitor.setCurrentChannel(.extranet)
+        monitor.probeNow(reason: .pathChange)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(decisions.count, 1)
+
+        // 冷却期过后自动决策照常发射
+        let autoDecision = expectation(description: "auto decision after cooldown")
+        monitor.onRouteDecision = { kind, reason in
+            decisions.append(kind)
+            if reason == .pathChange { autoDecision.fulfill() }
+        }
+        monitor.probeNow(reason: .pathChange)
+        try await fulfillment(of: [autoDecision], timeout: 3)
+        XCTAssertEqual(decisions.count, 2)
+    }
+
+    func testLockedChannelFailureFiresUnavailableButNoSwitch() async throws {
+        var decisions: [ChannelKind] = []
+        let unavailable = expectation(description: "locked channel unavailable")
+        let monitor = makeMonitor { kind, _ in
+            .failed(kind, errorText: "无法连接")
+        }
+        monitor.attach(profile: Self.testProfile, current: .intranet)
+        monitor.onRouteDecision = { kind, _ in decisions.append(kind) }
+        monitor.onChannelUnavailable = { _ in unavailable.fulfill() }
+        monitor.probeNow(reason: .manual)
+        try await fulfillment(of: [unavailable], timeout: 2)
+        // 锁定通道 == current：无切换决策，只报不可用（F11）
+        XCTAssertTrue(decisions.isEmpty)
+    }
+
+    func testAllChannelsDownKeepsCurrent() async throws {
+        var decisions: [ChannelKind] = []
+        var probeCount = 0
+        let probed = expectation(description: "both channels probed")
+        let monitor = makeMonitor { kind, _ in
+            probeCount += 1
+            if probeCount == 2 { probed.fulfill() }
+            return .failed(kind, errorText: "无法连接")
+        }
+        monitor.attach(profile: Self.testProfile, current: .extranet)
+        monitor.onRouteDecision = { kind, _ in decisions.append(kind) }
+        monitor.probeNow(reason: .manual)
+        try await fulfillment(of: [probed], timeout: 2)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        // 全不通 → 保持 current + 离线渲染，无切换
+        XCTAssertTrue(decisions.isEmpty)
+    }
+}
+
+// MARK: - Cache scope uses profile id, not channel URL (2026-12-31)
+
+final class CacheScopeIsolationTests: XCTestCase {
+    func testScopeStableAcrossChannelURLs() {
+        // 同一 profile.id：内网/外网地址不同 → scope 相同（§6.2）
+        let id = UUID()
+        let scope = CacheKey.scope(
+            server: id.uuidString, userID: "user-1", username: "alice")
+        let again = CacheKey.scope(
+            server: id.uuidString, userID: "user-1", username: "alice")
+        XCTAssertEqual(scope, again)
+    }
+
+    func testScopeExcludesURLFragments() {
+        let scope = CacheKey.scope(
+            server: UUID().uuidString, userID: "user-1", username: "alice")
+        XCTAssertFalse(scope.contains("192.168"))
+        XCTAssertFalse(scope.contains("example.com"))
+        XCTAssertFalse(scope.contains("http"))
+    }
+
+    func testDifferentProfileIDsIsolate() {
+        XCTAssertNotEqual(
+            CacheKey.scope(server: UUID().uuidString, userID: "u1", username: "a"),
+            CacheKey.scope(server: UUID().uuidString, userID: "u1", username: "a"))
+    }
+}

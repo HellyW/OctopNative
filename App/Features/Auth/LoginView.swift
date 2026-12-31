@@ -8,10 +8,17 @@ import SwiftUI
 struct LoginView: View {
     @EnvironmentObject private var session: AppSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var serverFieldFocused: Bool
     @FocusState private var usernameFieldFocused: Bool
 
-    @State private var serverText = ""
+    @State private var intranetText = ""
+    @State private var extranetText = ""
+    @State private var intranetProbe: ChannelProbeResult?
+    @State private var extranetProbe: ChannelProbeResult?
+    @State private var testingChannels: Set<ChannelKind> = []
+    @State private var selectedChannel: ChannelKind?
+    @State private var pendingDraft: ServerProfile?
+    @State private var plaintextAcknowledged = false
+    @State private var showPlaintextWarning = false
     @State private var username = ""
     @State private var password = ""
     @State private var captchaToken = ""
@@ -69,8 +76,20 @@ struct LoginView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
-                if serverText.isEmpty {
-                    serverText = session.savedBaseURLString
+                if intranetText.isEmpty {
+                    intranetText = session.profile?.intranetURL ?? ""
+                }
+                if extranetText.isEmpty {
+                    extranetText = session.profile?.extranetURL ?? ""
+                }
+                // 无 profile 的老配置（理论少见）：按归类填进对应字段。
+                if intranetText.isEmpty, extranetText.isEmpty,
+                   !session.savedBaseURLString.isEmpty,
+                   let base = APIClient.normalizeBaseURL(session.savedBaseURLString) {
+                    switch ServerProfileLogic.guessChannel(host: base.host ?? "") {
+                    case .intranet: intranetText = base.absoluteString
+                    case .extranet: extranetText = base.absoluteString
+                    }
                 }
                 if username.isEmpty {
                     username = session.savedUsername
@@ -159,47 +178,31 @@ struct LoginView: View {
                 removal: .move(edge: .trailing).combined(with: .opacity))
     }
 
-    /// 第一步：服务器地址。校验通过后自动进入第二步；验证码配置
-    /// 也在这一步带出。
+    /// 第一步：服务器通道地址。内网/外网至少填一个，每条可独立
+    /// 「测试」；「继续」并行探测并选路，通过后带 draft 进第二步。
     private var serverStep: some View {
         VStack(alignment: .leading, spacing: Theme.spacingXXL) {
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 Text("连接服务器")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
-                Text("填你自托管 Octop 的地址，例如 example.com:8080")
+                Text("填你自托管 Octop 的内网或外网地址，至少填一个")
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)
             }
             VStack(alignment: .leading, spacing: Theme.spacingM) {
-                TextField(
-                    "服务器地址",
-                    text: $serverText
-                )
-                .focused($serverFieldFocused)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(.horizontal, Theme.spacingM)
-                .frame(minHeight: Theme.minTouchTarget)
-                .background(
-                    Theme.fill,
-                    in: RoundedRectangle(
-                        cornerRadius: Theme.radiusField,
-                        style: .continuous)
-                )
-                .onChange(of: serverText) { _, _ in
-                    serverChecked = false
-                    captcha = nil
-                    captchaToken = ""
-                }
-                .onSubmit { Task { await checkServer() } }
-                if serverChecked {
-                    Label("服务器可达", systemImage: "checkmark.circle.fill")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Theme.success)
-                        .transition(.opacity)
-                }
+                channelField(
+                    title: "内网地址",
+                    placeholder: "例如 192.168.5.15:18088",
+                    text: $intranetText,
+                    probe: intranetProbe,
+                    kind: .intranet)
+                channelField(
+                    title: "外网地址",
+                    placeholder: "例如 octop.example.com",
+                    text: $extranetText,
+                    probe: extranetProbe,
+                    kind: .extranet)
                 if let captcha, captcha.isConfigured {
                     // Notice only — the token field lives on the
                     // account step, next to the credentials it signs.
@@ -212,7 +215,7 @@ struct LoginView: View {
             }
             Button {
                 Haptics.light()
-                Task { await checkServer() }
+                Task { await verifyServerStep() }
             } label: {
                 HStack {
                     Spacer()
@@ -234,12 +237,45 @@ struct LoginView: View {
             .buttonStyle(.primaryAction)
             .disabled(
                 isBusy
-                    || serverText.trimmingCharacters(in: .whitespaces).isEmpty
+                    || (intranetText.trimmingCharacters(in: .whitespaces).isEmpty
+                        && extranetText.trimmingCharacters(in: .whitespaces).isEmpty)
             )
             .animation(
                 Theme.quick(reduceMotion: reduceMotion),
                 value: isBusy
             )
+        }
+        .confirmationDialog(
+            "外网通道使用明文 http，地址与数据可能被中途截获。仍要继续吗？",
+            isPresented: $showPlaintextWarning,
+            titleVisibility: .visible
+        ) {
+            Button("仍要使用") {
+                plaintextAcknowledged = true
+                Task { await verifyServerStep() }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    /// 单条通道输入行：复用 ChannelProbeField（与设置页同组件）。
+    private func channelField(
+        title: String,
+        placeholder: String,
+        text: Binding<String>,
+        probe: ChannelProbeResult?,
+        kind: ChannelKind
+    ) -> some View {
+        ChannelProbeField(
+            title: title,
+            placeholder: placeholder,
+            text: text,
+            probe: probe,
+            isTesting: testingChannels.contains(kind),
+            onTest: { Task { await testChannel(kind, text: text.wrappedValue) } })
+        // 编辑即清该字段的探测结果，避免旧结果误导。
+        .onChange(of: text.wrappedValue) { _, _ in
+            clearProbe(kind)
         }
     }
 
@@ -433,7 +469,7 @@ struct LoginView: View {
     // MARK: - Actions
 
     private var canLogin: Bool {
-        !serverText.trimmingCharacters(in: .whitespaces).isEmpty
+        serverChecked
             && !username.trimmingCharacters(in: .whitespaces).isEmpty
             && !password.isEmpty
     }
@@ -447,8 +483,11 @@ struct LoginView: View {
 
     private func goBackToServer() {
         // The old server's context must not leak into the next one.
+        // Channel addresses stay so re-entry is prefilled.
         errorMessage = nil
         serverChecked = false
+        selectedChannel = nil
+        pendingDraft = nil
         captcha = nil
         captchaToken = ""
         password = ""
@@ -469,54 +508,142 @@ struct LoginView: View {
         mfaCode = ""
     }
 
-    private func checkServer() async {
+    /// 编辑即清该字段的探测结果，避免旧结果误导（沿用 onChange 清态范式）。
+    private func clearProbe(_ kind: ChannelKind) {
+        switch kind {
+        case .intranet: intranetProbe = nil
+        case .extranet: extranetProbe = nil
+        }
+    }
+
+    private func storeProbe(_ result: ChannelProbeResult) {
+        switch result.kind {
+        case .intranet: intranetProbe = result
+        case .extranet: extranetProbe = result
+        }
+    }
+
+    /// 单字段「测试」：独立探测，结果行内展示，不影响步骤状态。
+    private func testChannel(_ kind: ChannelKind, text: String) async {
+        guard !testingChannels.contains(kind) else { return }
+        testingChannels.insert(kind)
+        defer { testingChannels.remove(kind) }
+        let result = await session.probeChannel(text, kind: kind)
+        storeProbe(result)
+    }
+
+    /// 「继续」：normalize 校验 → 明文提示（F6）→ 并行探测 → 选路
+    /// → 登录准入（SETUP_REQUIRED 拒绝）→ 带 draft 进账号步（F3）。
+    private func verifyServerStep() async {
         guard !isBusy else { return }
         isBusy = true
         errorMessage = nil
-        let requested = serverText
         defer { isBusy = false }
+        let trimmedIntranet = intranetText.trimmingCharacters(in: .whitespaces)
+        let trimmedExtranet = extranetText.trimmingCharacters(in: .whitespaces)
+        guard !trimmedIntranet.isEmpty || !trimmedExtranet.isEmpty else {
+            errorMessage = "内网、外网地址至少填一个"
+            return
+        }
+        guard let intranetURL = trimmedIntranet.isEmpty
+            ? nil : APIClient.normalizeBaseURL(trimmedIntranet) else {
+            errorMessage = "内网地址无效"
+            return
+        }
+        guard let extranetURL = trimmedExtranet.isEmpty
+            ? nil : APIClient.normalizeBaseURL(trimmedExtranet) else {
+            errorMessage = "外网地址无效"
+            return
+        }
+        if !plaintextAcknowledged,
+           let extranetURL,
+           ServerProfileLogic.needsPlaintextWarning(
+               kind: .extranet, urlString: extranetURL.absoluteString) {
+            showPlaintextWarning = true
+            return
+        }
+        var configured: [ChannelKind] = []
+        var probed: [ChannelKind: ChannelProbeResult] = [:]
+        if let intranetURL {
+            configured.append(.intranet)
+            async let intranetResult = session.probeChannel(
+                intranetURL.absoluteString, kind: .intranet)
+            if let extranetURL {
+                configured.append(.extranet)
+                let extranetResult = await session.probeChannel(
+                    extranetURL.absoluteString, kind: .extranet)
+                storeProbe(intranetResult)
+                storeProbe(extranetResult)
+                probed[.intranet] = intranetResult
+                probed[.extranet] = extranetResult
+            } else {
+                let result = await intranetResult
+                storeProbe(result)
+                probed[.intranet] = result
+            }
+        } else if let extranetURL {
+            configured.append(.extranet)
+            let result = await session.probeChannel(
+                extranetURL.absoluteString, kind: .extranet)
+            storeProbe(result)
+            probed[.extranet] = result
+        }
+        // 全不通：停留本步，行内结果已分别展示（F3）。
+        guard let decision = ServerProfileLogic.route(
+            mode: .auto,
+            configured: configured,
+            probed: probed,
+            current: nil) else {
+            Haptics.error()
+            errorMessage = "两个通道都无法连接，请检查地址或网络"
+            return
+        }
+        let selectedURL = decision == .intranet ? intranetURL! : extranetURL!
         do {
-            let config = try await session.checkServer(baseURLString: requested)
-            // The address changed while we were checking: this
-            // answer belongs to a request the user abandoned.
-            guard requested == serverText else { return }
+            // 登录准入沿用 checkServer：SETUP_REQUIRED 照旧拒绝；顺带
+            // 取验证码配置。探测按钮的「可达但未初始化」是另一个语义。
+            let config = try await session.checkServer(
+                baseURLString: selectedURL.absoluteString)
             captcha = config
-            serverChecked = true
-            Haptics.success()
-            // 校验通过即前进：一步只问一件事。
-            go(.account, forward: true)
-            usernameFieldFocused = true
         } catch let error as APIError {
-            guard requested == serverText else { return }
             Haptics.error()
             errorMessage = error.displayMessage
+            return
         } catch {
-            guard requested == serverText else { return }
             Haptics.error()
             errorMessage = error.localizedDescription
+            return
         }
+        let draft = ServerProfile(
+            id: UUID(),
+            name: selectedURL.host ?? "服务器",
+            intranetURL: intranetURL?.absoluteString,
+            extranetURL: extranetURL?.absoluteString)
+        pendingDraft = draft
+        selectedChannel = decision
+        serverChecked = true
+        Haptics.success()
+        go(.account, forward: true)
+        usernameFieldFocused = true
     }
 
     private func login() async {
         guard !isBusy else { return }
+        guard let draft = pendingDraft, let channel = selectedChannel else {
+            go(.server, forward: false)
+            return
+        }
         isBusy = true
         errorMessage = nil
-        let requested = serverText
         defer { isBusy = false }
         do {
-            if !serverChecked {
-                let config = try await session.checkServer(baseURLString: requested)
-                guard requested == serverText else { return }
-                captcha = config
-                serverChecked = true
-            }
             let outcome = try await session.login(
-                baseURLString: requested,
+                profile: draft,
+                channel: channel,
                 username: username.trimmingCharacters(in: .whitespaces),
                 password: password,
                 captchaToken: captchaToken.isEmpty ? nil : captchaToken
             )
-            guard requested == serverText else { return }
             switch outcome {
             case .signedIn:
                 Haptics.success()
@@ -529,11 +656,9 @@ struct LoginView: View {
                 go(.mfa, forward: true)
             }
         } catch let error as APIError {
-            guard requested == serverText else { return }
             Haptics.error()
             errorMessage = error.displayMessage
         } catch {
-            guard requested == serverText else { return }
             Haptics.error()
             errorMessage = error.localizedDescription
         }

@@ -47,14 +47,18 @@ Core/                           与 UI 无关或弱相关的核心层
     Haptics.swift               触感词汇（light/medium/success/warning）
     NavigationSupport.swift     MinimalBackButton（保留系统返回与边缘滑动手势）
     SocketSupport.swift         SocketReconnectPolicy / WebSocketURL / JSON 宽容访问器
+    ChannelProbeField.swift     通道地址探测输入行（登录页/设置页共用）
+Core/
+  ServerProfile.swift           通道模型 + 选路/归类纯逻辑（ServerProfileLogic）
+  ChannelMonitor.swift          选路引擎（NWPathMonitor + 并行探测 + 防抖/冷却/失败计数）
 Features/
-  Auth/LoginView.swift          登录流（服务器校验→账号密码→MFA）
+  Auth/LoginView.swift          登录流（双地址探测→账号密码→MFA）
   Agents/ConversationsView.swift  会话列表（专家聚合）
   Agents/AgentDetailView.swift  专家详情（状态/启停重载/工具开关）
   Chat/ThreadDrawer.swift  聊天页右侧线程抽屉（切换/新建）+ 长按新会话环 + 快捷指令模板
   Threads/ThreadListView.swift  历史线程 sheet（已被抽屉取代，暂留备用）
   Chat/                         聊天页（见 §5）
-  Settings/                     设置全家桶（账号/知识库/Cron/用量/语音/通话/连接应用）
+  Settings/                     设置全家桶（账号/知识库/Cron/用量/语音/通话/连接应用/服务器通道）
   VoiceCall/VoiceCallView.swift 通话全屏页
 Tests/OctopNativeTests.swift    ~40 个测试用例（纯逻辑单测，见 §9）
 scripts/decode-assets.sh        CI 中把 base64 资产还原为二进制（图标/吉祥物/6 个头像 mp4）
@@ -71,10 +75,11 @@ project.yml                     XcodeGen 工程定义
 
 ```
 AppSession (@MainActor, ObservableObject, environmentObject)
- ├─ api: APIClient?            ── 所有 HTTP
+ ├─ api: APIClient?            ── 所有 HTTP（baseURL 跟随当前通道）
  ├─ sessionSocket: SessionSocket? ─ 通知 WS（全局唯一）
  ├─ capabilities: CapabilityStore ─ 能力灰度状态
- └─ state/user/baseURL/unreadRefreshToken
+ ├─ channelMonitor: ChannelMonitor ─ 双通道探测与选路（见 §4.10）
+ └─ state/user/profile/currentChannel/channelEpoch/unreadRefreshToken
 
 ChatViewModel (每线程一个)
  ├─ socket: ChatSocket (每专家一个) ─ frames: AsyncStream<ServerFrame>
@@ -141,7 +146,7 @@ VoiceCallEngine (每通电话一个)
 
 ### 4.5 CapabilityStore（Capabilities.swift）
 
-按 `server + username` 为 key 持久化（UserDefaults）六项能力判定（connectApps / knowledge / cron / voice / usage / modelPicker）。状态机：unknown → probing → supported | unsupported。**404/405 = 证明不支持**（灰显 + "请升级服务端"文案）；网络错误不算证据。`unknown` 与 `unsupported` 都灰显但文案不同（不把未证明当成已证明不支持）。换服务器换账号从零重探。
+按 `server + username` 为 key 持久化（UserDefaults）六项能力判定（connectApps / knowledge / cron / voice / usage / modelPicker）。server 键在双通道改造后为 **profile.id（UUID 字符串）**——同一实例换通道（内网/外网地址互换）不重探；旧 URL 键成孤儿、首次全重探（允许）。状态机：unknown → probing → supported | unsupported。**404/405 = 证明不支持**（灰显 + "请升级服务端"文案）；网络错误不算证据。`unknown` 与 `unsupported` 都灰显但文案不同（不把未证明当成已证明不支持）。换服务器换账号从零重探。
 
 ### 4.6 KeychainStore（59 行）
 
@@ -150,15 +155,16 @@ VoiceCallEngine (每通电话一个)
 ### 4.7 AppSession（313 行）
 
 - State：restoring / signedOut / signedIn；RootView 按此切换（动画 + scenePhase → isForeground）。
-- 登录流：`checkServer`（`/api/health` 判 setup_required，拉回 captcha 配置）→ `login`（MFA 则记 pendingBaseURL/Username 返回挑战）→ `verifyMfa` → `completeLogin`（写 Keychain、建 client、enterSignedInState）。LoginView 每步互斥提交（isBusy + 请求地址快照，地址中途被改的旧响应直接丢弃）；验证码 token 输入框在账号步；MFA 步可返回重新登录；更换服务器会清空密码/验证码/MFA 上下文。
-- `makeClient` 挂 onTokenRenewed，**带身份守卫（self.api === client 才写 Keychain）**——被替换的旧 client 续期不得覆盖新账号的 token。
+- 登录流：登录页 serverStep 先双地址并行探测选路（见 §4.10）→ `checkServer`（`/api/health` 判 setup_required，拉回 captcha 配置）→ `login(profile:channel:username:password:captchaToken:)`（MFA 则暂存 pendingProfile/pendingChannel 返回挑战）→ `verifyMfa` → `completeLogin`（`consolidateProfile` 合并 draft 与已有 profile（任一通道地址交集命中→沿用原 id/mode，缓存 scope 不劈叉）→ 写 profile + Keychain、建 client、enterSignedInState）。LoginView 每步互斥提交（isBusy）；验证码 token 输入框在账号步；MFA 步可返回重新登录；更换服务器会清空密码/验证码/MFA 上下文（保留地址与探测结果）。
+- `makeClient` 挂 onTokenRenewed，**带身份守卫（self.api === client 才写 Keychain）**——被替换的旧 client 续期不得覆盖新账号的 token。同样挂 `onTransportResult`（身份守卫喂 channelMonitor，见 §4.10）。
 - `unreadRefreshToken`：每次 dashboard_push / 本地标已读 bump，会话列表 onChange 重载。
-- 登出（logout / handleUnauthorized 共用 async clearCredentials）：停通知、清 token+cachedUser、断开 client 引用，然后 `await 离场 cache.invalidate()`——原子清空本账号 scope 并把 actor 封为已失效，登出前捕获的旧写入全部被拒；**其他账号的 scope 行不动**。
+- **通道切换传播**：`channelEpoch` 每次 `switchChannel` +1（同通道重连也通知）→ ChatView onChange 触发 `handleChannelSwitch`（重建 socket + re-subscribe + loadHistory merge 校准）、ConversationsView onChange 重拉列表。
+- 登出（logout / handleUnauthorized 共用 async clearCredentials）：停通知、`channelMonitor.stop()`、清 token+cachedUser、断开 client 引用，然后 `await 离场 cache.invalidate()`——原子清空本账号 scope 并把 actor 封为已失效，登出前捕获的旧写入全部被拒；**其他账号的 scope 行不动**。profile 属服务器配置非账号，登出保留。
 
 ### 4.8 CacheStore（App/Core/CacheStore.swift，本地缓存层，v2）
 
 - **系统 SQLite3**（`import SQLite3` + libsqlite3.tbd，零第三方依赖）：表 `cache_v2(scope TEXT, key TEXT, payload BLOB, PRIMARY KEY(scope,key))` WITHOUT ROWID，WAL + busy_timeout 2s；DB 在 Application Support/OctopCache.sqlite3（测试注入临时路径）。
-- **每次登录一个 actor**（`AppSession.enterSignedInState` 构造，`private(set) var cache`）：网络任务在起點捕获该实例，登录切换后旧任务仍持有离场 actor——它不会写进新账号，而 `invalidate()` 使离场 actor 原子清空并拒绝后续读写（actor 内同步执行，删除与封禁之间无 await 间隙）。scope = `CacheKey.scope(server:完整URL, userID:稳定id, username 兜底)`。
+- **每次登录一个 actor**（`AppSession.enterSignedInState` 构造，`private(set) var cache`）：网络任务在起點捕获该实例，登录切换后旧任务仍持有离场 actor——它不会写进新账号，而 `invalidate()` 使离场 actor 原子清空并拒绝后续读写（actor 内同步执行，删除与封禁之间无 await 间隙）。scope = `CacheKey.scope(server: profile.id.uuidString, userID:稳定id, username 兜底)`——双通道改造后 server 键为 **profile.id** 而非 URL：同一实例内网/外网地址互换不劈叉缓存；旧 URL 键数据自然不可见（沿 v1→v2 遗弃先例）。
 - **键组件 Base64 编码**：agentId/threadId 里的点是数据不是分隔符，`("a.b","c")` 与 `("a","b.c")` 不可能同键。条目：`agents.mine`；`threads.{agent}`；`history.{agent}.{thread}`=最新一页历史（limit 50）；`preview.{agent}.{thread}`=行预览页（limit 5，history_loading 中的空页不缓存）。
 - **存服务端原始 JSON bytes 而非解码后模型**：读缓存走与网络完全相同的 JSONDecoder 管线，服务端契约变化时缓存只解码失败被忽略（`try?` 全兜底），绝不被误读。
 - **写守卫**：所有 save 前查 `Task.isCancelled`（视图 .task 取消→登出拆视图→在途请求的写被丢弃）；actor 失效后 save 返回 false；零长度 BLOB 用 `sqlite3_bind_zeroblob` 写、按命中返回 `Data()`（sqlite3_column_blob 对空 blob 返回 NULL，用列类型区分 miss）。
@@ -175,6 +181,22 @@ VoiceCallEngine (每通电话一个)
 - **解析宽容**：kind 由 JSON 正文判定（`type=signal/exception`、`crashDiagnostics`/`hangDiagnostics` 非空），垃圾数据回退文件名前缀；文件名内嵌 epoch 供排序。记录上限 60 自动淘汰最旧。
 - **导出**：全部记录按时间正序合并为单个 JSONL 临时文件走系统分享面板（设置 → 崩溃日志 → 导出）；清空带确认。数据仅存本机，不上传。
 - 接入：`OctopNativeApp.init` 调 `CrashLogVault.bootstrap()`（幂等）；`MXMetricManager` 对订阅者持弱引用，订阅者由枚举静态持有。测试：CrashRecordKindTests（种类解析/垃圾回退/文件名 epoch）。
+
+### 4.10 双通道（ServerProfile + ChannelMonitor，内网/外网自动选路）
+
+同一 Octop 实例有内网（局域网地址）与外网（DDNS/Tailscale）两个入口，token 通用。一次登录、自动选路、无感切换；服务端零改动。
+
+- **ServerProfile**（App/Core/ServerProfile.swift）：单 Profile（结构预留多配置），id/name/intranetURL/extranetURL/mode(auto|intranet|extranet)。地址一律存 normalize 后字符串；持久化 UserDefaults `server.profile.v1`（非凭据）。Keychain .baseURL 继续双写（登录页预填与兜底），profile 为唯一事实源。
+- **guessChannel(host:) 纯函数**（F19）：私有 IPv4 段（10/8、172.16-31、192.168/16、100.64-127 CGNAT、127/8）、`.local` 后缀、无点裸主机名、IPv6 回环与 ULA（fc/fd 前缀）→ 内网；其余 → 外网。
+- **ChannelMonitor**（App/Core/ChannelMonitor.swift）：NWPathMonitor 变化 → 防抖 1s → 并行探测全部已配置通道（匿名 `GET /api/health` 3s 超时不带 token；拿到 HTTP 响应即算可达，`SETUP_REQUIRED` = 可达但未初始化，≥400/解码失败同样证明链路通）。探测结果只存内存。OSLog 只记通道类型+错误码，绝不记地址（§6.4）。
+- **route 纯函数**：auto 模式内网通→内网、内网不通外网通→外网、**全不通→nil（保持当前连接离线渲染）**；锁定模式无视探测返回锁定通道（F11 不偷偷走外网），探测失败另发 `onChannelUnavailable`（提示 + 设置页一键切回自动）；目标 == current 返回 nil 不重连。
+- **失败触发重探测**（F16）：APIClient `onTransportResult` 连续 2 次网络层失败（任何一次拿到 HTTP 响应即清零）或 ChatSocket `onReconnectFailure` 3 次失败 → probeNow；探测完成清零双计数。
+- **切换执行**（AppSession.switchChannel）：换 APIClient baseURL → 重建 SessionSocket + capabilities → `channelEpoch += 1` → 视图 onChange 传播；自动切换顶部中性胶囊提示 2s（§10.2 开关可关）。自动决策带 **10s 冷却**（F12，manual 绕过）。
+- **ChatViewModel.handleChannelSwitch**：cancel frameTask（防双帧循环）→ 断旧 socket → 重绑 api/cache → connectSocket + re-subscribe + `loadHistory`（复用 resyncAfterReconnect 的 merge 语义，不重发 user_turn、QueueGate 照常扣住，F15）。
+- **隔离键**：CacheStore scope 与 CapabilityStore 键的 server 段均为 profile.id——同实例换通道缓存/能力不重置；旧 URL 键遗弃不迁移。
+- **迁移**（F7）：老版本单 baseURL（Keychain）→ 首启 `migrating` 按 guessChannel 归类入对应字段、id=UUID 持久化，不重新登录；restore 同时用 Keychain 上次地址做**保底直连**（两通道全不通时 route 返回 nil，不能卡 restoring），探测异步后补。
+- **明文提示**（F6）：登录页/设置页外网 http 保存前 confirmationDialog 确认一次。
+- 测试：ServerProfileLogicTests（route/guessChannel/明文/migrating/持久化）、ChannelMonitorTests（失败计数/冷却/锁定失败上报，注入 probe+短阈值）、CacheScopeIsolationTests（scope 同 id 隔离、不含 URL 片段）。
 
 ## 5. 聊天子系统（Features/Chat/，约 3300 行）
 
@@ -297,6 +319,9 @@ ChatConnectionState / ChatTurnState.derive（优先级：HITL 等待 > 取消中
 | CrashRecordKindTests | 信号/异常/MX 诊断种类解析、垃圾数据文件名回退、文件名 epoch |
 | MarkdownParseCacheTests | 冷/热命中未命中确定性计数、短输入绕过缓存、千条合成基准（冷 vs 热测时） |
 | UploadGateTests | 上传预检纯函数：限制未知/无效放行、恰等放行、超限文案含 MB 数、不足 1 MB 的上限仍报 1 MB |
+| ServerProfileLogicTests | route 六用例（内优先/外兜底/全不通 nil/锁定无视探测/未配置跳过/同通道 nil）、guessChannel 私有段+主机名+IPv6、明文提示、migrating 归类、profile 持久化 roundtrip |
+| ChannelMonitorTests | 注入 probe+短阈值：transport 连续 2 次触发探测、成功清零、socket 3 次触发、冷却抑制+manual 绕过、锁定失败上报 unavailable、全不通无决策 |
+| CacheScopeIsolationTests | 同 profile.id 同 scope、scope 不含 URL 片段（192.168/example.com/http）、不同 id 隔离 |
 
 CI 中测试 `continue-on-error: true`（非阻断——模拟器环境不稳，见 commit cc978dd），但本地应全绿。
 
