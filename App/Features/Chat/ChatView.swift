@@ -97,6 +97,13 @@ private struct ChatContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             customHeader
+            if viewModel.connectionState == .reconnecting
+                || viewModel.connectionState == .failed {
+                connectionBanner
+                    .padding(.horizontal, Theme.spacingL)
+                    .padding(.vertical, Theme.spacingXS)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             messageList
             if let hitl = viewModel.pendingHitl {
                 HitlCardView(
@@ -110,12 +117,6 @@ private struct ChatContentView: View {
                 .transition(
                     .move(edge: .bottom).combined(with: .opacity)
                 )
-            }
-            if viewModel.connectionState == .reconnecting
-                || viewModel.connectionState == .failed {
-                connectionBanner
-                    .padding(.horizontal, Theme.spacingL)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if viewModel.cancelUnconfirmed {
                 cancelUnconfirmedBanner
@@ -145,6 +146,10 @@ private struct ChatContentView: View {
         .animation(
             Theme.standard(reduceMotion: reduceMotion),
             value: viewModel.pendingAttachments.isEmpty
+        )
+        .animation(
+            Theme.standard(reduceMotion: reduceMotion),
+            value: viewModel.connectionState
         )
         .background(Theme.bg)
         // New-chat hold ring: centred while the finger stays put,
@@ -316,6 +321,7 @@ private struct ChatContentView: View {
                     AnimatedAvatarView(
                         mood: viewModel.avatarMood,
                         fallbackName: agent.name,
+                        fallbackID: agent.agentId,
                         fallbackImageURL: agent.iconURL.flatMap {
                             session.api?.absoluteURL(serverRelativePath: $0)
                         },
@@ -370,9 +376,15 @@ private struct ChatContentView: View {
             }
         }
         .padding(.horizontal, Theme.spacingS)
-        .padding(.top, Theme.spacingXS)
+        .padding(.top, Theme.spacingS)
         .padding(.bottom, Theme.spacingXS)
-        .background(Theme.bg)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            // Hairline separating the glass header from the stream.
+            Rectangle()
+                .fill(Theme.borderSubtle)
+                .frame(height: 0.5)
+        }
         .animation(
             Theme.standard(reduceMotion: reduceMotion),
             value: viewModel.avatarMood
@@ -433,7 +445,7 @@ private struct ChatContentView: View {
                                     .controlSize(.small)
                             } else {
                                 Text("查看更早的消息")
-                                    .font(.footnote)
+                                    .font(Typography.caption)
                             }
                         }
                         .frame(
@@ -464,25 +476,34 @@ private struct ChatContentView: View {
                         // indexing the live array would mix rows from
                         // different generations mid-mutation.
                         let previous = index > 0 ? snapshot[index - 1] : nil
-                        MessageRow(
-                            message: message,
-                            agentId: agent.agentId,
-                            agentName: agent.name,
-                            showAgentName: previous == nil
-                                || !(previous?.isUser ?? true),
-                            isSpeaking: ttsPlayer.isSpeaking
-                                && ttsPlayer.speakingMessageId == message.id,
-                            onResend: { viewModel.resend(messageId: message.id) },
-                            onCancelQueued: { viewModel.cancelQueued(messageId: message.id) },
-                            onSpeak: {
-                                if let api = session.api {
-                                    ttsPlayer.toggle(
-                                        api: api, text: message.text,
-                                        messageId: message.id
-                                    )
-                                }
+                        VStack(spacing: Theme.spacingS) {
+                            if MessageTimeSeparator.shouldShow(
+                                previous: previous?.date,
+                                current: message.date
+                            ) {
+                                MessageTimeSeparator(date: message.date)
+                                    .transition(.opacity)
                             }
-                        )
+                            MessageRow(
+                                message: message,
+                                agentId: agent.agentId,
+                                agentName: agent.name,
+                                showAgentName: previous == nil
+                                    || !(previous?.isUser ?? true),
+                                isSpeaking: ttsPlayer.isSpeaking
+                                    && ttsPlayer.speakingMessageId == message.id,
+                                onResend: { viewModel.resend(messageId: message.id) },
+                                onCancelQueued: { viewModel.cancelQueued(messageId: message.id) },
+                                onSpeak: {
+                                    if let api = session.api {
+                                        ttsPlayer.toggle(
+                                            api: api, text: message.text,
+                                            messageId: message.id
+                                        )
+                                    }
+                                }
+                            )
+                        }
                         // Muse-style rhythm: one gap inside a run,
                         // double the air where the speaker changes —
                         // the turn boundary reads before the text.
@@ -546,7 +567,7 @@ private struct ChatContentView: View {
                             hasNewBelow ? "有新消息" : "回到底部",
                             systemImage: "arrow.down"
                         )
-                        .font(.caption.bold())
+                        .font(Typography.caption.bold())
                         .padding(.horizontal, Theme.spacingM)
                         .frame(minHeight: Theme.minTouchTarget)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -554,7 +575,7 @@ private struct ChatContentView: View {
                             Capsule().strokeBorder(
                                 Theme.borderStrong, lineWidth: 1)
                         }
-                        .shadow(color: Theme.shadowSoft, radius: 16, x: 0, y: 4)
+                        .cardShadow()
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.pressable)
@@ -614,115 +635,69 @@ private struct ChatContentView: View {
 
     /// Shown while the socket is down: the turn keeps running
     /// server-side, reconnect + turn_status + history merge restore
-    /// the exact state. Nothing is resent automatically.
+    /// the exact state. Nothing is resent automatically. A quiet
+    /// top strip under the header — pure status, no actions needed.
     private var connectionBanner: some View {
-        HStack(spacing: Theme.spacingS) {
-            ProgressView()
-                .controlSize(.small)
-            Text("连接已断开，正在重连…正在执行的任务不会取消")
-                .font(.footnote)
-                .foregroundStyle(Theme.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, Theme.spacingM)
-        .padding(.vertical, Theme.spacingS)
-        .background(
-            Theme.warningBackground,
-            in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
-        }
+        InfoBanner(
+            icon: "arrow.triangle.2.circlepath",
+            text: "连接已断开，正在重连…正在执行的任务不会取消",
+            tone: .info
+        ) {}
     }
 
     /// Stop pressed, server never confirmed (15 s ladder done):
     /// retry stop, or force-unlock locally with the queue held.
     private var cancelUnconfirmedBanner: some View {
-        bannerShell(
+        InfoBanner(
             icon: "exclamationmark.triangle.fill",
-            text: "服务端未确认停止，任务可能仍在执行。可重试停止，或强制解锁（排队消息不会自动发送）。"
+            text: "服务端未确认停止，任务可能仍在执行。可重试停止，或强制解锁（排队消息不会自动发送）。",
+            tone: .warning,
+            actionLayout: .stacked
         ) {
             Button("重试停止") { viewModel.stopTurn() }
-                .font(.footnote.weight(.semibold))
+                .font(Typography.caption.weight(.semibold))
             Button("强制解锁") { viewModel.forceUnlock() }
-                .font(.footnote.weight(.semibold))
+                .font(Typography.caption.weight(.semibold))
                 .foregroundStyle(Theme.destructive)
         }
     }
 
     private var forceUnlockedBanner: some View {
-        bannerShell(
+        InfoBanner(
             icon: "lock.open",
             text: viewModel.queuedCount > 0
                 ? "已本地解锁，服务端可能仍在执行。\(viewModel.queuedCount) 条排队消息已暂停，确认后再发送。"
-                : "已本地解锁，服务端可能仍在执行；新消息会先排队，确认后再发送。"
+                : "已本地解锁，服务端可能仍在执行；新消息会先排队，确认后再发送。",
+            tone: .warning,
+            actionLayout: .stacked
         ) {
             if viewModel.queuedCount > 0 {
                 Button("确认发送排队") {
                     viewModel.confirmSendQueuedAfterForceUnlock()
                 }
-                .font(.footnote.weight(.semibold))
+                .font(Typography.caption.weight(.semibold))
             }
             Button("刷新状态") { viewModel.refreshTurnStatus() }
-                .font(.footnote.weight(.semibold))
+                .font(Typography.caption.weight(.semibold))
         }
     }
 
     /// Watchdog: busy but silent for TurnWatchdog.threshold.
     /// Offer stop / refresh; never auto-end or auto-resend.
     private var stalledBanner: some View {
-        bannerShell(
+        InfoBanner(
             icon: "hourglass",
-            text: "长时间无响应，可能已卡住。"
+            text: "长时间无响应，可能已卡住。",
+            tone: .warning,
+            actionLayout: .stacked
         ) {
             Button("刷新状态") { viewModel.refreshTurnStatus() }
-                .font(.footnote.weight(.semibold))
+                .font(Typography.caption.weight(.semibold))
             Button("停止") { viewModel.stopTurn() }
-                .font(.footnote.weight(.semibold))
+                .font(Typography.caption.weight(.semibold))
                 .foregroundStyle(Theme.destructive)
             Button("强制解锁") { viewModel.forceUnlock() }
-                .font(.footnote.weight(.semibold))
-        }
-    }
-
-    /// Floating rounded card: icon + message on top, actions in a
-    /// row below — long Chinese guidance wraps instead of squeezing
-    /// buttons into the trailing edge.
-    private func bannerShell<Actions: View>(
-        icon: String,
-        text: String,
-        @ViewBuilder actions: () -> Actions
-    ) -> some View {
-        VStack(alignment: .leading, spacing: Theme.spacingS) {
-            HStack(alignment: .top, spacing: Theme.spacingS) {
-                Image(systemName: icon)
-                    .foregroundStyle(Theme.warning)
-                Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            // Buttons in a row at regular sizes, a column when
-            // accessibility text sizes would overflow the width.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Theme.spacingL) {
-                    actions()
-                }
-                VStack(alignment: .leading, spacing: Theme.spacingXS) {
-                    actions()
-                }
-            }
-        }
-        .padding(.horizontal, Theme.spacingM)
-        .padding(.vertical, Theme.spacingS)
-        .background(
-            Theme.warningBackground,
-            in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+                .font(Typography.caption.weight(.semibold))
         }
     }
 
@@ -1029,15 +1004,15 @@ private struct ChatContentView: View {
                 case .uploading:
                     HStack(spacing: Theme.spacingXS) {
                         ProgressView().controlSize(.mini)
-                        Text("上传中").font(.caption2).foregroundStyle(Theme.textSecondary)
+                        Text("上传中").font(Typography.micro).foregroundStyle(Theme.textSecondary)
                     }
                 case .ready:
-                    Text("已上传").font(.caption2).foregroundStyle(Theme.success)
+                    Text("已上传").font(Typography.micro).foregroundStyle(Theme.success)
                 case .failed(let message):
                     Button("上传失败，点重试") {
                         viewModel.retryAttachment(id: pending.id)
                     }
-                    .font(.caption2)
+                    .font(Typography.micro)
                     .padding(.vertical, Theme.spacingXS)
                     .contentShape(Rectangle())
                     .foregroundStyle(Theme.destructive)
@@ -1184,9 +1159,24 @@ private struct ChatContentView: View {
                 }
                 sendButton
             }
+            // The floating pill: plus, field, mic, stop and send all
+            // live inside one WeChat-style capsule with a hairline and
+            // a soft lift.
+            .padding(.horizontal, Theme.spacingS)
+            .padding(.vertical, Theme.spacingXS)
+            .background(
+                Theme.fill,
+                in: RoundedRectangle(
+                    cornerRadius: Theme.radiusBubble, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: Theme.radiusBubble, style: .continuous)
+                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+            }
+            .cardShadow()
         }
         .padding(.horizontal, Theme.spacingL)
-        .padding(.top, Theme.spacingXS)
         .padding(.bottom, Theme.spacingS)
         .background(Theme.bg)
         .animation(
@@ -1222,7 +1212,7 @@ private struct ChatContentView: View {
                         value: dictation.level
                     )
                     Text("松开结束，说话内容将转为文字")
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                     Spacer()
@@ -1246,10 +1236,10 @@ private struct ChatContentView: View {
                     .disabled(!viewModel.canCompose)
             }
         }
-        .background(Theme.fill, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
-        }
+        // The pill background lives on the composer row now; only
+        // the hit area for hold-to-talk is defined here.
+        .contentShape(RoundedRectangle(
+            cornerRadius: Theme.radiusBubble, style: .continuous))
         // WeChat hold-to-talk: a hold ≥0.3 s starts dictation and
         // **releasing stops it** (the transcribed text lands in the
         // draft). A quick tap never reaches the long-press and still
@@ -1272,9 +1262,9 @@ private struct ChatContentView: View {
         }
     }
 
-    /// Always reachable while a turn runs, draft or not. Ink disc
-    /// with a square glyph (Claude convention); spinner while the
-    /// cancel ladder is confirming.
+    /// Always reachable while a turn runs, draft or not. Raised
+    /// white disc with a square glyph, distinct from the send key;
+    /// spinner while the cancel ladder is confirming.
     private var stopButton: some View {
         Button {
             Haptics.light()
@@ -1284,15 +1274,18 @@ private struct ChatContentView: View {
                 if viewModel.isCancelling {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(Theme.textInverse)
+                        .tint(Theme.textPrimary)
                 } else {
                     Image(systemName: "stop.fill")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(Theme.textInverse)
+                        .foregroundStyle(Theme.textPrimary)
                 }
             }
             .frame(width: 32, height: 32)
-            .background(Theme.accent, in: Circle())
+            .background(Theme.surfaceRaised, in: Circle())
+            .overlay {
+                Circle().strokeBorder(Theme.borderSubtle, lineWidth: 1)
+            }
             .frame(width: 40, height: Theme.minTouchTarget)
             .contentShape(Rectangle())
         }
@@ -1315,11 +1308,17 @@ private struct ChatContentView: View {
             Image(systemName: "arrow.up")
                 .font(.body.weight(.bold))
                 .foregroundStyle(
-                    canSendDraft ? Theme.textInverse : Theme.textTertiary)
+                    canSendDraft ? Theme.textInverse : Theme.textPlaceholder)
                 .frame(width: 32, height: 32)
                 .background(
-                    canSendDraft ? Theme.accent : Theme.overlayPressed,
+                    canSendDraft ? Theme.accent : Theme.surfaceRaised,
                     in: Circle())
+                .overlay {
+                    if !canSendDraft {
+                        Circle().strokeBorder(
+                            Theme.borderSubtle, lineWidth: 1)
+                    }
+                }
                 .frame(width: 40, height: Theme.minTouchTarget)
                 .contentShape(Rectangle())
         }
@@ -1544,3 +1543,32 @@ private enum ChatGestures {
     static let pullArm: CGFloat = 48
 }
 
+
+/// Centred micro-capsule stamp between message runs: first message,
+/// a day change, or a five-minute gap starts a new one — never a
+/// repeat inside the same window.
+private struct MessageTimeSeparator: View {
+    var date: Date?
+
+    static func shouldShow(previous: Date?, current: Date?) -> Bool {
+        guard let current else { return false }
+        guard let previous else { return true }
+        let calendar = Calendar.current
+        if !calendar.isDate(previous, inSameDayAs: current) {
+            return true
+        }
+        return current.timeIntervalSince(previous) >= 300
+    }
+
+    var body: some View {
+        if let date {
+            Text(ChatTimeFormatter.separatorString(from: date))
+                .font(Typography.micro.monospacedDigit())
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.horizontal, Theme.spacingM)
+                .padding(.vertical, Theme.spacingXS)
+                .background(Theme.fill, in: Capsule())
+                .frame(maxWidth: .infinity)
+        }
+    }
+}

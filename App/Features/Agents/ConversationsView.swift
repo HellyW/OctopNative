@@ -37,7 +37,7 @@ struct ConversationsView: View {
         NavigationStack {
             Group {
                 if summaries.isEmpty && isLoading {
-                    LoadingStateView(text: "加载会话…")
+                    SkeletonListRow(rows: 6)
                         .transition(.opacity)
                 } else if summaries.isEmpty {
                     EmptyStateView(
@@ -81,6 +81,7 @@ struct ConversationsView: View {
                 value: listPhase
             )
             .navigationTitle("会话")
+            .navigationBarTitleDisplayMode(.large)
             .minimalBackButtonTitle()
             .searchable(text: $searchText, prompt: "搜索专家或对话")
             .refreshable { await load() }
@@ -551,6 +552,7 @@ struct ConversationRow: View {
         HStack(spacing: Theme.spacingM) {
             AvatarView(
                 name: summary.agent.name,
+                id: summary.agent.agentId,
                 imageURL: summary.agent.iconURL.flatMap {
                     session.api?.absoluteURL(serverRelativePath: $0)
                 },
@@ -559,23 +561,22 @@ struct ConversationRow: View {
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 HStack(spacing: Theme.spacingS) {
                     Text(summary.agent.name)
-                        .font(.body.weight(
-                            summary.unreadCount > 0 ? .semibold : .regular))
+                        .font(summary.unreadCount > 0
+                              ? Typography.heading : Typography.body)
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     if summary.pinned {
                         Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.textSecondary)
+                            .font(Typography.micro)
+                            .foregroundStyle(Theme.textTertiary)
                             .transition(.scale.combined(with: .opacity))
                             .accessibilityLabel("已置顶")
                     }
                     if summary.turnActive {
                         HStack(spacing: Theme.spacingXS) {
-                            ProgressView()
-                                .controlSize(.mini)
-                            Text("回复中")
-                                .font(.caption2)
+                            TypingDots(tint: Theme.accent)
+                            Text("正在回复…")
+                                .font(Typography.micro)
                                 .foregroundStyle(Theme.textSecondary)
                         }
                         .transition(.opacity)
@@ -584,13 +585,13 @@ struct ConversationRow: View {
                     Spacer()
                     if let lastActive = summary.lastActive {
                         Text(ChatTimeFormatter.string(from: lastActive))
-                            .font(.caption2)
+                            .font(Typography.micro.monospacedDigit())
                             .foregroundStyle(Theme.textTertiary)
                     }
                 }
                 HStack(spacing: Theme.spacingS) {
                     Text(summary.preview.isEmpty ? "暂无消息" : summary.preview)
-                        .font(.subheadline)
+                        .font(Typography.secondary)
                         .foregroundStyle(Theme.textSecondary)
                         // Accessibility sizes get a second line instead
                         // of a harder truncation.
@@ -641,18 +642,19 @@ private struct ConversationPreviewView: View {
             HStack(spacing: Theme.spacingM) {
                 AvatarView(
                     name: summary.agent.name,
+                    id: summary.agent.agentId,
                     imageURL: summary.agent.iconURL.flatMap {
                         session.api?.absoluteURL(serverRelativePath: $0)
                     },
                     size: 52,
-                    cornerRadius: Theme.radiusM
+                    cornerRadius: Theme.radiusField
                 )
                 VStack(alignment: .leading, spacing: Theme.spacingXS) {
                     Text(summary.agent.name)
-                        .font(.headline)
+                        .font(Typography.heading)
                     if let lastActive = summary.lastActive {
                         Text(ChatTimeFormatter.string(from: lastActive))
-                            .font(.caption)
+                            .font(Typography.caption)
                             .foregroundStyle(Theme.textSecondary)
                     }
                 }
@@ -660,7 +662,7 @@ private struct ConversationPreviewView: View {
                 UnreadBadge(count: summary.unreadCount)
             }
             Text(summary.preview.isEmpty ? "暂无消息" : summary.preview)
-                .font(.subheadline)
+                .font(Typography.secondary)
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(6)
                 .frame(maxWidth: .infinity, alignment: .leading)

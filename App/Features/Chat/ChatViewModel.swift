@@ -54,6 +54,9 @@ struct DisplayMessage: Identifiable, Equatable {
     var isQueued: Bool = false
     /// Delivery state for local user messages; history rows are .sent.
     var sendState: MessageSendState = .sent
+    /// Wall-clock time for stream separators (history decode or
+    /// local arrival); nil rows never start a separator.
+    var date: Date? = nil
 
     var isUser: Bool { role == "user" }
 }
@@ -725,7 +728,8 @@ final class ChatViewModel: ObservableObject {
                 tools: [],
                 attachments: [],
                 isStreaming: false,
-                errorText: message.status == "error" ? "这条回复出错了" : nil
+                errorText: message.status == "error" ? "这条回复出错了" : nil,
+                date: message.timestamp
             )
             for block in message.content {
                 switch block {
@@ -803,7 +807,8 @@ final class ChatViewModel: ObservableObject {
                 id: id.isEmpty ? UUID().uuidString : id,
                 name: name, argsText: "", resultText: output, isError: isError
             )],
-            attachments: [], isStreaming: false, errorText: nil
+            attachments: [], isStreaming: false, errorText: nil,
+            date: Date()
         ))
     }
 
@@ -945,7 +950,7 @@ final class ChatViewModel: ObservableObject {
             id: messageId, role: "user", text: text,
             reasoning: "", tools: [], attachments: displays,
             isStreaming: false, errorText: nil, isQueued: true,
-            sendState: .queued
+            sendState: .queued, date: Date()
         ))
         sentPayloads[messageId] = (text: text, attachments: attachments)
         queuedTurns.append((messageId: messageId, text: text,
@@ -1005,7 +1010,8 @@ final class ChatViewModel: ObservableObject {
             messages.append(DisplayMessage(
                 id: messageId, role: "user", text: text,
                 reasoning: "", tools: [], attachments: displays,
-                isStreaming: false, errorText: nil, sendState: .sending
+                isStreaming: false, errorText: nil, sendState: .sending,
+                date: Date()
             ))
         }
         sentPayloads[messageId] = (text: text, attachments: attachments)
@@ -1295,7 +1301,8 @@ final class ChatViewModel: ObservableObject {
         streamingMessageID = id
         messages.append(DisplayMessage(
             id: id, role: "assistant", text: "", reasoning: "",
-            tools: [], attachments: [], isStreaming: true, errorText: nil
+            tools: [], attachments: [], isStreaming: true, errorText: nil,
+            date: Date()
         ))
     }
 
@@ -1478,7 +1485,7 @@ final class ChatViewModel: ObservableObject {
                     id: messageId ?? ("echo-" + UUID().uuidString),
                     role: "user", text: content,
                     reasoning: "", tools: [], attachments: [],
-                    isStreaming: false, errorText: nil
+                    isStreaming: false, errorText: nil, date: Date()
                 ))
             }
         case .turnStarted(_, let threadId), .turnResumed(let threadId):

@@ -13,11 +13,11 @@ struct ThreadDrawerRow: View {
                 HStack(spacing: Theme.spacingS) {
                     if thread.pinned {
                         Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.warning)
+                            .font(Typography.micro)
+                            .foregroundStyle(Theme.textTertiary)
                     }
                     Text(thread.displayTitle)
-                        .font(.subheadline.weight(isCurrent ? .semibold : .regular))
+                        .font(Typography.secondary.weight(isCurrent ? .semibold : .regular))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     if thread.turnActive {
@@ -27,7 +27,7 @@ struct ThreadDrawerRow: View {
                 }
                 if let lastActive = thread.lastActive {
                     Text(ChatTimeFormatter.string(from: lastActive))
-                        .font(.caption2)
+                        .font(Typography.micro.monospacedDigit())
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
@@ -45,7 +45,7 @@ struct ThreadDrawerRow: View {
         .frame(minHeight: Theme.minTouchTarget)
         .background(
             isCurrent ? Theme.overlaySubtle : Color.clear,
-            in: RoundedRectangle(cornerRadius: Theme.radiusPill, style: .continuous)
+            in: RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous)
         )
         .contentShape(Rectangle())
     }
@@ -104,7 +104,7 @@ struct ThreadDrawer: View {
         .frame(maxHeight: .infinity)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSheet, style: .continuous))
-        .shadow(color: Theme.shadow, radius: 24, x: 6, y: 0)
+        .floatingShadow()
         .offset(x: isPresented ? effectiveOffset : 340)
         .animation(
             dragOffset == 0
@@ -122,10 +122,10 @@ struct ThreadDrawer: View {
         HStack(spacing: Theme.spacingS) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("对话列表")
-                    .font(.subheadline.weight(.semibold))
+                    .font(Typography.secondary.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
                 Text(agent.name)
-                    .font(.caption2)
+                    .font(Typography.micro)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
             }
@@ -138,13 +138,8 @@ struct ThreadDrawer: View {
     @ViewBuilder
     private var list: some View {
         if isLoading && threads.isEmpty {
-            VStack(spacing: Theme.spacingM) {
-                ProgressView()
-                Text("加载对话…")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            SkeletonListRow(rows: 4, avatarSize: 32)
+                .padding(.vertical, Theme.spacingM)
         } else {
             ScrollView {
                 LazyVStack(spacing: Theme.spacingXS) {
@@ -152,7 +147,7 @@ struct ThreadDrawer: View {
                     if threads.isEmpty {
                         if !isLoading {
                             Text("暂无历史对话")
-                                .font(.footnote)
+                                .font(Typography.caption)
                                 .foregroundStyle(Theme.textSecondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, Theme.spacingXXL)
@@ -188,7 +183,7 @@ struct ThreadDrawer: View {
                     .font(.body)
                     .foregroundStyle(Theme.controlTint)
                 Text("新建对话")
-                    .font(.subheadline.weight(.medium))
+                    .font(Typography.secondary.weight(.medium))
                     .foregroundStyle(Theme.textPrimary)
                 Spacer()
                 if isCreating {
@@ -200,7 +195,7 @@ struct ThreadDrawer: View {
             .frame(minHeight: Theme.minTouchTarget)
             .background(
                 Theme.overlaySubtle,
-                in: RoundedRectangle(cornerRadius: Theme.radiusPill, style: .continuous)
+                in: RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous)
             )
             .contentShape(Rectangle())
         }
@@ -253,7 +248,7 @@ struct NewChatHoldRing: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Theme.controlTint)
                 Text("新会话")
-                    .font(.system(size: 9, weight: .medium))
+                    .font(Typography.micro)
                     .foregroundStyle(Theme.textSecondary)
             }
             .padding(.top, 2)
@@ -263,7 +258,7 @@ struct NewChatHoldRing: View {
         .overlay {
             Circle().strokeBorder(Theme.borderStrong, lineWidth: 1)
         }
-        .shadow(color: Theme.shadowSoft, radius: 16, x: 0, y: 4)
+        .cardShadow()
         .scaleEffect(0.9 + 0.1 * progress)
         .animation(.linear(duration: 0.05), value: progress)
         .accessibilityElement(children: .ignore)

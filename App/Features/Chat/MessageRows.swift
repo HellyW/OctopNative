@@ -75,7 +75,7 @@ struct MessageRow: View {
             // here would duplicate their downloads and gestures.
             if message.text.isEmpty {
                 Text(message.isUser ? "附件消息" : "工具调用")
-                    .font(.footnote)
+                    .font(Typography.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .padding(Theme.spacingL)
             } else {
@@ -112,7 +112,7 @@ struct MessageRow: View {
                     // sender is the dated look; modern chat (Kimi /
                     // ChatGPT / WeChat 8.x) rounds every corner.
                     Text(message.text)
-                        .font(.body)
+                        .font(Typography.body)
                         .lineSpacing(Theme.readingLineSpacing)
                         .textSelection(.enabled)
                         .padding(.horizontal, Theme.bubblePaddingH)
@@ -134,17 +134,17 @@ struct MessageRow: View {
                 }
                 if message.sendState == .sending {
                     Text("发送中…")
-                        .font(.caption2)
+                        .font(Typography.micro)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 if message.isQueued {
                     Text("排队中，上一条回复完自动发送 · 长按取消")
-                        .font(.caption2)
+                        .font(Typography.micro)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 if message.sendFailed {
                     Text("发送失败，长按或点红圈重发")
-                        .font(.caption2)
+                        .font(Typography.micro)
                         .foregroundStyle(Theme.destructive)
                 }
             }
@@ -155,27 +155,42 @@ struct MessageRow: View {
         VStack(alignment: .leading, spacing: Theme.spacingS) {
             if showAgentName, !agentName.isEmpty {
                 Text(agentName)
-                    .font(.caption2.weight(.medium))
+                    .font(Typography.micro.weight(.medium))
                     .foregroundStyle(Theme.textTertiary)
             }
             if !message.reasoning.isEmpty {
-                DisclosureGroup(isExpanded: $reasoningExpanded) {
+                Button {
+                    // Reasoning fold mirrors the tool-card idiom: a
+                    // plain header row (no system DisclosureGroup chrome)
+                    // with the body wrapped in the same themeCard.
+                    withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
+                        reasoningExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: Theme.spacingS) {
+                        Label("思考过程", systemImage: "brain")
+                            .font(Typography.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                        Spacer(minLength: Theme.spacingS)
+                        Image(systemName: "chevron.down")
+                            .font(Typography.micro.weight(.semibold))
+                            .foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(reasoningExpanded ? 180 : 0))
+                    }
+                    .frame(minHeight: Theme.minTouchTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if reasoningExpanded {
                     Text(message.reasoning)
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    Label("思考过程", systemImage: "brain")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(minHeight: Theme.minTouchTarget)
-                        .contentShape(Rectangle())
+                        .padding(Theme.spacingM)
+                        .themeCard(radius: Theme.radiusCard)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                .animation(
-                    Theme.standard(reduceMotion: reduceMotion),
-                    value: reasoningExpanded
-                )
             }
             ForEach(message.tools) { tool in
                 ToolCallRow(tool: tool)
@@ -188,16 +203,15 @@ struct MessageRow: View {
             }
             if message.isStreaming && message.text.isEmpty && message.tools.isEmpty {
                 HStack(spacing: Theme.spacingS) {
-                    ProgressView()
-                        .controlSize(.small)
+                    TypingDots(tint: Theme.accent)
                     Text("正在回复…")
-                        .font(.footnote)
+                        .font(Typography.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
             if let errorText = message.errorText {
                 Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
+                    .font(Typography.caption)
                     .foregroundStyle(Theme.destructive)
             }
             if !message.text.isEmpty && !message.isStreaming {
@@ -232,7 +246,7 @@ struct ToolCallRow: View {
                     if !tool.isFinished
                         && !ToolArgsFormatter.isCompleteJSON(tool.argsText) {
                         Text("参数生成中…")
-                            .font(.caption2)
+                            .font(Typography.micro)
                             .foregroundStyle(Theme.textSecondary)
                     }
                     Text(ToolArgsFormatter.displayText(tool.argsText))
@@ -253,39 +267,53 @@ struct ToolCallRow: View {
             }
             .padding(.top, Theme.spacingXS)
         } label: {
-            HStack(spacing: Theme.spacingS) {
-                Image(systemName: tool.isFinished ? "checkmark.circle" : "wrench.and.screwdriver")
-                    .font(.subheadline)
-                    .foregroundStyle(
-                        tool.isError ? Theme.destructive : Theme.textSecondary
-                    )
-                Text(tool.name)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: Theme.spacingS)
-                Text(tool.isFinished
-                     ? (tool.isError ? "失败" : "完成")
-                     : "执行中")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(
-                        tool.isError
-                            ? Theme.destructive : Theme.textSecondary
-                    )
-                    .padding(.horizontal, Theme.spacingS)
-                    .padding(.vertical, Theme.spacingXS)
-                    .background(
-                        tool.isError
-                            ? Theme.destructiveSoft
-                            : Theme.overlaySubtle,
-                        in: Capsule()
-                    )
-                if !tool.isFinished {
-                    ProgressView()
-                        .controlSize(.mini)
+            // Header row plus, when folded, a one-line result digest so
+            // finished calls answer "what came back" without expanding.
+            VStack(alignment: .leading, spacing: Theme.spacingXS) {
+                HStack(spacing: Theme.spacingS) {
+                    Image(systemName: tool.isFinished ? "checkmark.circle" : "wrench.and.screwdriver")
+                        .font(Typography.secondary)
+                        .foregroundStyle(
+                            tool.isError ? Theme.destructive : Theme.textSecondary
+                        )
+                    Text(tool.name)
+                        .font(Typography.secondary.weight(.medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: Theme.spacingS)
+                    Text(tool.isFinished
+                         ? (tool.isError ? "失败" : "完成")
+                         : "执行中")
+                        .font(Typography.micro.weight(.medium))
+                        .foregroundStyle(
+                            tool.isError
+                                ? Theme.destructive : Theme.textSecondary
+                        )
+                        .padding(.horizontal, Theme.spacingS)
+                        .padding(.vertical, Theme.spacingXS)
+                        .background(
+                            tool.isError
+                                ? Theme.destructiveSoft
+                                : Theme.overlaySubtle,
+                            in: Capsule()
+                        )
+                    if !tool.isFinished {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                }
+                .frame(minHeight: Theme.minTouchTarget)
+                if !isExpanded, let resultText = tool.resultText,
+                   !resultText.isEmpty {
+                    Text(resultText.replacingOccurrences(of: "\n", with: " "))
+                        .font(Typography.micro)
+                        .foregroundStyle(
+                            tool.isError ? Theme.destructive : Theme.textTertiary
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
-            .frame(minHeight: Theme.minTouchTarget)
             .contentShape(Rectangle())
         }
         .padding(.horizontal, Theme.spacingM)

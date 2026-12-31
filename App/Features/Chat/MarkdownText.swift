@@ -35,13 +35,13 @@ struct MarkdownText: View {
         switch block {
         case .heading(let level, let text):
             Text(Self.attributed(text))
-                .font(Self.headingFont(level: level))
+                .font(Typography.markdownHeading(level: level))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, level <= 2 ? Theme.spacingS : 0)
         case .paragraph(let text):
             Text(Self.attributed(text))
-                .font(.body)
+                .font(Typography.body)
                 .lineSpacing(Theme.readingLineSpacing)
                 .foregroundStyle(Theme.textPrimary)
                 .textSelection(.enabled)
@@ -55,7 +55,7 @@ struct MarkdownText: View {
                             .foregroundStyle(Theme.textSecondary)
                             .frame(minWidth: 18, alignment: .trailing)
                         Text(Self.attributed(item))
-                            .font(.body)
+                            .font(Typography.body)
                             .lineSpacing(Theme.readingLineSpacing)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,11 +64,11 @@ struct MarkdownText: View {
             }
         case .quote(let text):
             HStack(spacing: Theme.spacingS) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.radiusStroke, style: .continuous)
                     .fill(Theme.borderStrong)
                     .frame(width: 3)
                 Text(Self.attributed(text))
-                    .font(.body)
+                    .font(Typography.body)
                     .lineSpacing(Theme.readingLineSpacing)
                     .foregroundStyle(Theme.textSecondary)
                     .textSelection(.enabled)
@@ -91,7 +91,7 @@ struct MarkdownText: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Theme.spacingS) {
                     Text(language ?? "代码")
-                        .font(.caption2)
+                        .font(Typography.micro)
                         .foregroundStyle(Theme.textSecondary)
                     Spacer()
                     Button {
@@ -99,7 +99,7 @@ struct MarkdownText: View {
                         UIPasteboard.general.string = code
                     } label: {
                         Label("复制", systemImage: "doc.on.doc")
-                            .font(.caption2)
+                            .font(Typography.micro)
                             .frame(minHeight: Theme.minTouchTarget)
                             .contentShape(Rectangle())
                     }
@@ -110,7 +110,7 @@ struct MarkdownText: View {
                 .padding(.horizontal, Theme.spacingM)
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(code)
-                        .font(.system(.footnote, design: .monospaced))
+                        .font(.system(Typography.caption, design: .monospaced))
                         .lineSpacing(2)
                         .textSelection(.enabled)
                         .padding(.horizontal, Theme.spacingM)
@@ -128,22 +128,13 @@ struct MarkdownText: View {
         HStack(alignment: .top, spacing: Theme.spacingM) {
             ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
                 Text(Self.attributed(cell))
-                    .font(isHeader ? .footnote.bold() : .footnote)
+                    .font(isHeader ? Typography.caption.bold() : Typography.caption)
                     .textSelection(.enabled)
                     .frame(minWidth: 64, alignment: .leading)
             }
         }
         .padding(.horizontal, Theme.spacingM)
         .padding(.vertical, Theme.spacingXS)
-    }
-
-    private static func headingFont(level: Int) -> Font {
-        switch level {
-        case 1: return .title3.bold()
-        case 2: return .headline
-        case 3: return .subheadline.bold()
-        default: return .footnote.bold()
-        }
     }
 
     // MARK: - Parsing (pure, unit-tested)
