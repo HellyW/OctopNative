@@ -76,20 +76,20 @@ private struct ChatContentView: View {
     @State private var horizontalScrollRegions: [CGRect] = []
     @FocusState private var composerFocused: Bool
 
+    @State private var agent: AgentSummary
+    var thread: ThreadSummary
+    var onSelectThread: (ThreadSummary) -> Void
+
     init(
         agent: AgentSummary,
         thread: ThreadSummary,
         onSelectThread: @escaping (ThreadSummary) -> Void
     ) {
         _viewModel = StateObject(wrappedValue: ChatViewModel(agent: agent, thread: thread))
-        self.agent = agent
+        _agent = State(initialValue: agent)
         self.thread = thread
         self.onSelectThread = onSelectThread
     }
-
-    var agent: AgentSummary
-    var thread: ThreadSummary
-    var onSelectThread: (ThreadSummary) -> Void
 
     private var draftKey: String {
         DraftStore.key(agentId: agent.agentId, threadId: thread.threadId)
