@@ -333,6 +333,7 @@ private struct ChatContentView: View {
                     )
                     ChatStatusLine(
                         mood: viewModel.avatarMood,
+                        name: agent.name,
                         statusText: viewModel.statusText
                     )
                 }
@@ -342,13 +343,16 @@ private struct ChatContentView: View {
             .accessibilityLabel("\(agent.name)，\(viewModel.statusText)。更多操作")
 
             HStack(alignment: .bottom) {
+                // Muse chrome: thin-line, low-contrast glyphs that
+                // recede behind the centred identity.
                 Button {
                     Haptics.selection()
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(Typography.symbol(Typography.body))
-                        .foregroundStyle(Theme.textPrimary)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fontWeight(.light)
                         .frame(
                             width: Theme.minTouchTarget,
                             height: Theme.minTouchTarget
@@ -366,9 +370,10 @@ private struct ChatContentView: View {
                     ttsPlayer.stop()
                     showingCall = true
                 } label: {
-                    Image(systemName: "phone.fill")
+                    Image(systemName: "phone")
                         .font(Typography.symbol(Typography.body))
-                        .foregroundStyle(Theme.textPrimary)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fontWeight(.light)
                         .frame(
                             width: Theme.minTouchTarget,
                             height: Theme.minTouchTarget
@@ -377,6 +382,25 @@ private struct ChatContentView: View {
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("语音通话")
+
+                // "更多" — Muse's third bar item. Opens the same
+                // model & mode sheet the options chip uses.
+                Button {
+                    Haptics.selection()
+                    showingOptions = true
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(Typography.symbol(Typography.body))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fontWeight(.light)
+                        .frame(
+                            width: Theme.minTouchTarget,
+                            height: Theme.minTouchTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("更多")
             }
         }
         .padding(.horizontal, Theme.spacingS)

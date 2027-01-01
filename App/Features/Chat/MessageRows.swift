@@ -26,6 +26,12 @@ struct MessageRow: View {
 
     @State private var reasoningExpanded = false
 
+    /// Muse: the user bubble never exceeds ~75% of the screen width;
+    /// longer drafts wrap inside.
+    private var bubbleMaxWidth: CGFloat? {
+        UIScreen.main.bounds.width * 0.75
+    }
+
     var body: some View {
         Group {
             if message.isUser {
@@ -91,6 +97,8 @@ struct MessageRow: View {
     }
 
     private var userBody: some View {
+        // Muse spec: user bubble caps at ~75% of the row width so
+        // long drafts wrap instead of spanning the page.
         HStack(alignment: .bottom, spacing: Theme.spacingS) {
             Spacer(minLength: 48)
             if message.sendFailed {
@@ -128,6 +136,7 @@ struct MessageRow: View {
                         )
                         .foregroundStyle(Theme.textPrimary)
                         .opacity(message.isQueued ? 0.55 : 1.0)
+                        .frame(maxWidth: bubbleMaxWidth, alignment: .trailing)
                 }
                 ForEach(message.attachments) { attachment in
                     AttachmentView(
@@ -156,11 +165,24 @@ struct MessageRow: View {
     private var assistantBody: some View {
         VStack(alignment: .leading, spacing: Theme.spacingS) {
             if showAgentName, !agentName.isEmpty {
+                // Muse spec: assistant label rides the secondary
+                // colour tier, not tertiary.
                 Text(agentName)
                     .font(Typography.micro.weight(.medium))
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(Theme.textSecondary)
             }
             if !message.reasoning.isEmpty {
+                if message.isStreaming {
+                    // Muse spec: while the reply streams, reasoning
+                    // collapses to one animated small line — the fold
+                    // only becomes tappable once the turn completes.
+                    HStack(spacing: Theme.spacingS) {
+                        TypingDots(tint: Theme.accent)
+                        Text(" 思考中…")
+                            .font(Typography.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                } else {
                 Button {
                     // Reasoning fold mirrors the tool-card idiom: a
                     // plain header row (no system DisclosureGroup chrome)
@@ -183,15 +205,16 @@ struct MessageRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if reasoningExpanded {
-                    Text(message.reasoning)
-                        .font(Typography.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Theme.spacingM)
-                        .themeCard(radius: Theme.radiusCard)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    if reasoningExpanded {
+                        Text(message.reasoning)
+                            .font(Typography.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(Theme.spacingM)
+                            .themeCard(radius: Theme.radiusCard)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
             }
             ForEach(message.tools) { tool in

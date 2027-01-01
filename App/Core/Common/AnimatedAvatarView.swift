@@ -164,11 +164,13 @@ private final class PlayerLayerView: UIView {
     }
 }
 
-/// Live status line under the expert name in the navigation bar:
-/// coloured dot + plain-language phase. Truncates instead of
+/// Live status line under the expert avatar in the navigation bar:
+/// name + phase, each carrying a subtle pulse while active (Muse:
+/// the whole line breathes, not just the dot). Truncates instead of
 /// squeezing the action buttons.
 struct ChatStatusLine: View {
     var mood: AvatarMood
+    var name: String
     var statusText: String
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -179,16 +181,23 @@ struct ChatStatusLine: View {
             Circle()
                 .fill(dotColor)
                 .frame(width: 6, height: 6)
-                .opacity(mood.isActive && pulsing && !reduceMotion ? 0.35 : 1)
-            Text(statusText)
+                .opacity(pulseOpacity)
+            Text(name + " · " + statusText)
                 .font(Typography.micro)
                 .foregroundStyle(Theme.textSecondary)
+                .opacity(pulseOpacity)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .onAppear { restartPulse() }
         .onChange(of: mood) { _, _ in restartPulse() }
         .accessibilityHidden(true)
+    }
+
+    /// The dot stays solid; the name + status text pulses gently
+    /// while the expert is active, static otherwise.
+    private var pulseOpacity: Double {
+        mood.isActive && pulsing && !reduceMotion ? 0.5 : 1
     }
 
     private var dotColor: Color {

@@ -17,8 +17,9 @@ import UIKit
 enum Theme {
     // MARK: - Colour (light / dark pairs)
 
-    /// Page background: white / near-black indigo-grey.
-    static let bg = dynamic(light: 0xFFFFFF, dark: 0x0D0D10)
+    /// Page background: warm white (Muse's paper tint) / near-black
+    /// indigo-grey.
+    static let bg = dynamic(light: 0xFDFCF9, dark: 0x0D0D10)
     /// Inset-grouped list background (2% indigo-grey in light).
     static let groupedBg = dynamic(light: 0xF4F4F8, dark: 0x0D0D10)
     /// Card / grouped-row surface (dark: first raised step).
