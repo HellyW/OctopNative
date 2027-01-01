@@ -89,7 +89,7 @@ struct ConversationsView: View {
                                 .listRowBackground(Color.clear)
                                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                     Button {
-                                        togglePin(summary)
+                                        Task { await togglePin(summary) }
                                     } label: {
                                         Label(summary.pinned ? "取消置顶" : "置顶",
                                               systemImage: summary.pinned
@@ -100,7 +100,7 @@ struct ConversationsView: View {
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     if summary.unreadCount > 0 {
                                         Button {
-                                            markRead(summary)
+                                            Task { await markRead(summary) }
                                         } label: {
                                             Label("标为已读", systemImage: "envelope.open")
                                         }
