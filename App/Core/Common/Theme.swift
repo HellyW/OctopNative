@@ -38,6 +38,11 @@ enum Theme {
     /// Stronger hairline for floating controls.
     static let borderStrong = dynamicAlpha(
         light: (0, 0, 0, 0.08), dark: (255, 255, 255, 0.14))
+    /// Settings page ramp (2027-01 redesign): plain black/white/grey,
+    /// no tint. Page / card / icon-tile steps, light and dark.
+    static let settingsBg = dynamic(light: 0xF2F2F0, dark: 0x0A0A0C)
+    static let settingsCard = dynamic(light: 0xFFFFFF, dark: 0x1B1B1E)
+    static let settingsIconTile = dynamic(light: 0xF0F0F2, dark: 0x2C2C31)
     /// Control fill: search fields, segmented tracks (iOS system fill).
     static let fill = dynamicAlpha(
         light: (118, 118, 128, 0.12), dark: (118, 118, 128, 0.24))
@@ -134,8 +139,12 @@ enum Theme {
     static let readingLineSpacing: CGFloat = 3
     /// Opacity of a control that cannot be used right now.
     static let disabledOpacity: Double = 0.4
-    /// Settings leading-icon tile: brand glyph on a soft accent wash.
+    /// Settings leading-icon tile: neutral glyph on a grey wash.
     static let settingsIcon: CGFloat = 28
+    /// Settings list row height (redesign spec).
+    static let settingsRowHeight: CGFloat = 54
+    /// Settings profile-card avatar edge.
+    static let settingsAvatar: CGFloat = 58
     /// Chat custom-header avatar (Muse-style centre identity).
     static let headerAvatar: CGFloat = 40
     /// Chat custom-header identity max width before truncation.
@@ -370,20 +379,21 @@ extension ButtonStyle where Self == SecondaryButtonStyle {
     static var secondaryAction: SecondaryButtonStyle { SecondaryButtonStyle() }
 }
 
-/// Settings-style leading icon: brand glyph on a soft accent wash —
-/// the single-hue tile rule (no rainbow tiles). Muted state greys the
-/// glyph for proven-unsupported capabilities.
+/// Settings-style leading icon: neutral glyph on a grey wash —
+/// black/white/grey only; purple is reserved for the tab bar's
+/// selected state. Muted state greys the glyph further for
+/// proven-unsupported capabilities.
 struct SettingsIconTile: View {
     var systemImage: String
     var isMuted: Bool = false
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(Typography.symbol(Typography.caption))
-            .foregroundStyle(isMuted ? Theme.textTertiary : Theme.accent)
+            .font(Typography.symbol(Typography.secondary))
+            .foregroundStyle(isMuted ? Theme.textTertiary : Theme.textPrimary)
             .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
             .background(
-                isMuted ? Theme.fill : Theme.accentSoft,
+                Theme.settingsIconTile,
                 in: RoundedRectangle(
                     cornerRadius: Theme.radiusControl, style: .continuous)
             )

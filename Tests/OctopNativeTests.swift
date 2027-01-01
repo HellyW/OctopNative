@@ -1566,3 +1566,73 @@ final class CacheScopeIsolationTests: XCTestCase {
             CacheKey.scope(server: UUID().uuidString, userID: "u1", username: "a"))
     }
 }
+
+// MARK: - Octopus avatar catalogue / persistence / assignment
+
+final class OctopusAvatarCatalogTests: XCTestCase {
+    func testCatalogueHas36UniqueStylesInThreeGroupsOf12() {
+        XCTAssertEqual(OctopusAvatarCatalog.groups.count, 3)
+        for group in OctopusAvatarCatalog.groups {
+            XCTAssertEqual(group.ids.count, 12, group.title)
+        }
+        let all = OctopusAvatarCatalog.allIDs
+        XCTAssertEqual(all.count, 36)
+        XCTAssertEqual(Set(all).count, 36)
+        XCTAssertEqual(OctopusAvatarCatalog.defaultID, "classic")
+        XCTAssertTrue(all.contains(OctopusAvatarCatalog.defaultID))
+        for id in all {
+            XCTAssertFalse(
+                OctopusAvatarCatalog.displayName(for: id).isEmpty)
+            XCTAssertEqual(
+                OctopusAvatarCatalog.resourceName(for: id),
+                "octop-" + id)
+        }
+    }
+
+    func testResolveFallsBackToClassic() {
+        XCTAssertEqual(OctopusAvatarCatalog.resolve(nil), "classic")
+        XCTAssertEqual(OctopusAvatarCatalog.resolve(""), "classic")
+        XCTAssertEqual(
+            OctopusAvatarCatalog.resolve("no-such-style"), "classic")
+        XCTAssertEqual(OctopusAvatarCatalog.resolve("hanfu"), "hanfu")
+    }
+
+    func testStorageKeyIsolatedPerAccountScope() {
+        let alice = OctopusAvatarCatalog.scope(
+            profileID: "profile-1", username: "alice")
+        let bob = OctopusAvatarCatalog.scope(
+            profileID: "profile-1", username: "bob")
+        let otherServer = OctopusAvatarCatalog.scope(
+            profileID: "profile-2", username: "alice")
+        XCTAssertNotEqual(
+            OctopusAvatarCatalog.storageKey(scope: alice),
+            OctopusAvatarCatalog.storageKey(scope: bob))
+        XCTAssertNotEqual(
+            OctopusAvatarCatalog.storageKey(scope: alice),
+            OctopusAvatarCatalog.storageKey(scope: otherServer))
+        // Same account + server (either channel) → same key.
+        XCTAssertEqual(
+            OctopusAvatarCatalog.storageKey(scope: alice),
+            OctopusAvatarCatalog.storageKey(scope:
+                OctopusAvatarCatalog.scope(
+                    profileID: "profile-1", username: "alice")))
+    }
+
+    func testExpertAssignmentStableAndFromSkinGroup() {
+        let first = OctopusAvatarCatalog.assignedID(
+            forExpertID: "expert-42")
+        let again = OctopusAvatarCatalog.assignedID(
+            forExpertID: "expert-42")
+        XCTAssertEqual(first, again)
+        XCTAssertTrue(OctopusAvatarCatalog.skinIDs.contains(first))
+        XCTAssertEqual(
+            OctopusAvatarCatalog.assignedID(forExpertID: nil), "classic")
+        XCTAssertEqual(
+            OctopusAvatarCatalog.assignedID(forExpertID: ""), "classic")
+        // Assignment spreads across the skin pool, not one style.
+        let assigned = Set((0..<24).map {
+            OctopusAvatarCatalog.assignedID(forExpertID: "expert-\($0)")
+        })
+        XCTAssertGreaterThan(assigned.count, 4)
+    }
+}

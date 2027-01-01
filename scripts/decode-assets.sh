@@ -1,13 +1,11 @@
 #!/bin/sh
 # Decode base64 assets (pushed as text) back to binary before building.
+# Generic: every *.b64 under App/ decodes to the same path minus the
+# .b64 suffix (app icon, launch images, avatar videos, octopus avatar
+# PNGs, and anything added later — no per-file lines to maintain).
 set -eu
-base64 -d "App/Assets.xcassets/AppIcon.appiconset/icon-1024.png.b64" > "App/Assets.xcassets/AppIcon.appiconset/icon-1024.png" 2>/dev/null || base64 -D -i "App/Assets.xcassets/AppIcon.appiconset/icon-1024.png.b64" -o "App/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
-base64 -d "App/Assets.xcassets/LaunchMascot.imageset/mascot.png.b64" > "App/Assets.xcassets/LaunchMascot.imageset/mascot.png" 2>/dev/null || base64 -D -i "App/Assets.xcassets/LaunchMascot.imageset/mascot.png.b64" -o "App/Assets.xcassets/LaunchMascot.imageset/mascot.png"
-base64 -d "App/Assets.xcassets/LaunchWordmark.imageset/wordmark-dark.png.b64" > "App/Assets.xcassets/LaunchWordmark.imageset/wordmark-dark.png" 2>/dev/null || base64 -D -i "App/Assets.xcassets/LaunchWordmark.imageset/wordmark-dark.png.b64" -o "App/Assets.xcassets/LaunchWordmark.imageset/wordmark-dark.png"
-base64 -d "App/Assets.xcassets/LaunchWordmark.imageset/wordmark.png.b64" > "App/Assets.xcassets/LaunchWordmark.imageset/wordmark.png" 2>/dev/null || base64 -D -i "App/Assets.xcassets/LaunchWordmark.imageset/wordmark.png.b64" -o "App/Assets.xcassets/LaunchWordmark.imageset/wordmark.png"
-base64 -d "App/Resources/Avatar/octopus-done.mp4.b64" > "App/Resources/Avatar/octopus-done.mp4" 2>/dev/null || base64 -D -i "App/Resources/Avatar/octopus-done.mp4.b64" -o "App/Resources/Avatar/octopus-done.mp4"
-base64 -d "App/Resources/Avatar/octopus-error.mp4.b64" > "App/Resources/Avatar/octopus-error.mp4" 2>/dev/null || base64 -D -i "App/Resources/Avatar/octopus-error.mp4.b64" -o "App/Resources/Avatar/octopus-error.mp4"
-base64 -d "App/Resources/Avatar/octopus-executing.mp4.b64" > "App/Resources/Avatar/octopus-executing.mp4" 2>/dev/null || base64 -D -i "App/Resources/Avatar/octopus-executing.mp4.b64" -o "App/Resources/Avatar/octopus-executing.mp4"
-base64 -d "App/Resources/Avatar/octopus-idle.mp4.b64" > "App/Resources/Avatar/octopus-idle.mp4" 2>/dev/null || base64 -D -i "App/Resources/Avatar/octopus-idle.mp4.b64" -o "App/Resources/Avatar/octopus-idle.mp4"
-base64 -d "App/Resources/Avatar/octopus-routing.mp4.b64" > "App/Resources/Avatar/octopus-routing.mp4" 2>/dev/null || base64 -D -i "App/Resources/Avatar/octopus-routing.mp4.b64" -o "App/Resources/Avatar/octopus-routing.mp4"
-base64 -d "App/Resources/Avatar/octopus-waiting.mp4.b64" > "App/Resources/Avatar/octopus-waiting.mp4" 2>/dev/null || base64 -D -i "App/Resources/Avatar/octopus-waiting.mp4.b64" -o "App/Resources/Avatar/octopus-waiting.mp4"
+find App -name '*.b64' -type f | sort | while IFS= read -r src; do
+    dst=${src%.b64}
+    # GNU base64 (-d, stdout) vs macOS base64 (-D -i/-o).
+    base64 -d "$src" > "$dst" 2>/dev/null || base64 -D -i "$src" -o "$dst"
+done

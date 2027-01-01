@@ -43,6 +43,8 @@ struct AgentDetailView: View {
                             session.api?.absoluteURL(
                                 serverRelativePath: $0)
                         },
+                        octopusID: OctopusAvatarCatalog.assignedID(
+                            forExpertID: agent.agentId),
                         size: 52
                     )
                     VStack(alignment: .leading, spacing: Theme.spacingXS) {

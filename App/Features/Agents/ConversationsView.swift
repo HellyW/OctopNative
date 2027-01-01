@@ -556,6 +556,8 @@ struct ConversationRow: View {
                 imageURL: summary.agent.iconURL.flatMap {
                     session.api?.absoluteURL(serverRelativePath: $0)
                 },
+                octopusID: OctopusAvatarCatalog.assignedID(
+                    forExpertID: summary.agent.agentId),
                 size: Theme.avatarRow
             )
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
@@ -646,6 +648,8 @@ private struct ConversationPreviewView: View {
                     imageURL: summary.agent.iconURL.flatMap {
                         session.api?.absoluteURL(serverRelativePath: $0)
                     },
+                    octopusID: OctopusAvatarCatalog.assignedID(
+                        forExpertID: summary.agent.agentId),
                     size: 52,
                     cornerRadius: Theme.radiusField
                 )

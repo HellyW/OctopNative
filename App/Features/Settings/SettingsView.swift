@@ -1,220 +1,64 @@
 import SwiftUI
 import UIKit
 
-/// 「设置」tab: account, knowledge bases, scheduled tasks, usage,
-/// voice, server, sign out, about. Everything beyond the conversation
-/// list enters from here — still exactly two tabs.
+/// 「设置」tab (2027-01 redesign): plain black/white/grey grouped
+/// cards — compact profile card with connection status, then
+/// account / data / voice / server / about groups. Purple appears
+/// only in the tab bar's selected state. Still exactly two tabs;
+/// everything beyond the conversation list enters from here.
 struct SettingsView: View {
     @EnvironmentObject private var session: AppSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject private var avatarStore = OctopusAvatarStore.shared
     @State private var showingLogoutConfirm = false
     @State private var isLoggingOut = false
+    @State private var showingAccount = false
+    @State private var showingChannel = false
+    @State private var showingAvatarPicker = false
     @State private var capabilityTick = 0
     @State private var cacheSizeText = "—"
+    @State private var knowledgeCountText = "—"
+    @State private var usageValueText = "—"
     @State private var cacheError: String?
     @State private var toast: ToastMessage?
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    VStack(spacing: Theme.spacingL) {
-                        // Header: large centered avatar + name + id
-                        VStack(spacing: Theme.spacingS) {
-                            AvatarView(
-                                name: session.user?.displayTitle ?? "?",
-                                id: session.user?.id,
-                                imageURL: session.user?.avatarURL.flatMap {
-                                    session.api?.absoluteURL(
-                                        serverRelativePath: $0)
-                                },
-                                size: 88
-                            )
-                            Text(session.user?.displayTitle ?? "未登录")
-                                .font(Typography.title)
-                                .foregroundStyle(Theme.textPrimary)
-                                .lineLimit(1)
-                            if let user = session.user {
-                                HStack(spacing: Theme.spacingXS) {
-                                    Text("ID: \(user.username)")
-                                        .font(Typography.caption)
-                                        .foregroundStyle(Theme.textTertiary)
-                                    Button {
-                                        UIPasteboard.general.string = user.username
-                                        Haptics.light()
-                                    } label: {
-                                        Image(systemName: "doc.on.doc")
-                                            .font(Typography.symbol(Typography.micro))
-                                            .foregroundStyle(Theme.textTertiary)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            } else {
-                                Text("点击登录")
-                                    .font(Typography.caption)
-                                    .foregroundStyle(Theme.textTertiary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-
-                        // Quick entries: 3 columns
-                        HStack(spacing: 0) {
-                            NavigationLink {
-                                KnowledgeListView()
-                            } label: {
-                                quickEntry(icon: "books.vertical", title: "知识库")
-                            }
-                            .buttonStyle(.plain)
-                            NavigationLink {
-                                CronListView(initialAgentId: nil)
-                            } label: {
-                                quickEntry(icon: "clock.badge", title: "定时任务")
-                            }
-                            .buttonStyle(.plain)
-                            NavigationLink {
-                                UsageView()
-                            } label: {
-                                quickEntry(icon: "chart.bar", title: "用量")
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .frame(maxWidth: .infinity)
-
-                        // Channel status line
-                        ChannelSummaryLine(
-                            monitor: session.channelMonitor,
-                            kind: session.currentChannel,
-                            address: session.baseURL?.absoluteString ?? "—")
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .padding(Theme.spacingL)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .themeRaisedCard()
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(
-                    top: Theme.spacingS,
-                    leading: Theme.screenMargin,
-                    bottom: Theme.spacingS,
-                    trailing: Theme.screenMargin))
-
-                Section {
-                    settingsLink("账号与偏好", systemImage: "person.crop.circle") {
-                        AccountSettingsView()
-                    }
-                    capabilityLink(
-                        .knowledge, systemImage: "books.vertical"
-                    ) {
-                        KnowledgeListView()
-                    }
-                    capabilityLink(.cron, systemImage: "clock.badge") {
-                        CronListView(initialAgentId: nil)
-                    }
-                    capabilityLink(.usage, systemImage: "chart.bar") {
-                        UsageView()
-                    }
-                    capabilityLink(.voice, systemImage: "waveform") {
-                        VoiceSettingsView()
-                    }
-                    settingsLink("语音通话", systemImage: "phone") {
-                        VoiceCallSettingsView()
-                    }
-                    connectAppsLink
-                    settingsLink("崩溃日志", systemImage: "ladybug") {
-                        CrashLogView()
-                    }
-                }
-
-                Section("服务器") {
-                    NavigationLink {
-                        ChannelSettingsView()
-                    } label: {
-                        SettingsRow(icon: "network", title: "服务器通道")
-                            .frame(minHeight: Theme.minTouchTarget)
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                        Button {
-                            copyServerAddress()
-                        } label: {
-                            Label("复制地址", systemImage: "doc.on.doc")
-                        }
-                        .tint(Theme.accent)
-                    }
-                    .contextMenu {
-                        Button {
-                            copyServerAddress()
-                        } label: {
-                            Label("复制地址", systemImage: "doc.on.doc")
-                        }
-                    }
-                    LabeledContent("状态", value: session.api == nil ? "未连接" : "已登录")
-                    LabeledContent("本地缓存", value: cacheSizeText)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                Task { await clearCache() }
-                            } label: {
-                                Label("清除缓存", systemImage: "trash")
-                            }
-                        }
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                Task { await clearCache() }
-                            } label: {
-                                Label("清除缓存", systemImage: "trash")
-                            }
-                        }
-                }
-
-                Section("关于") {
-                    LabeledContent("应用", value: "Octop")
-                    LabeledContent("版本", value: Self.versionText)
-                    LabeledContent("客户端", value: "iOS 原生（SwiftUI）")
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        showingLogoutConfirm = true
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Group {
-                                if isLoggingOut {
-                                    ProgressView()
-                                        .transition(.opacity)
-                                } else {
-                                    Text("退出登录")
-                                        .transition(.opacity)
-                                }
-                            }
-                            Spacer()
-                        }
-                        .frame(minHeight: Theme.minTouchTarget)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.pressable)
-                    .disabled(isLoggingOut)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            showingLogoutConfirm = true
-                        } label: {
-                            Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    }
-                    .animation(
-                        Theme.quick(reduceMotion: reduceMotion),
-                        value: isLoggingOut
-                    )
+                headerSection
+                profileSection
+                accountSection
+                dataSection
+                voiceSection
+                serverSection
+                aboutSection
+                logoutSection
+            }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(Theme.spacingXL)
+            .scrollContentBackground(.hidden)
+            .background(Theme.settingsBg)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showingAccount) {
+                AccountSettingsView()
+            }
+            .navigationDestination(isPresented: $showingChannel) {
+                ChannelSettingsView()
+            }
+            .sheet(isPresented: $showingAvatarPicker) {
+                NavigationStack {
+                    AvatarPickerView()
                 }
             }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .listSectionSpacing(.compact)
             .errorAlert($cacheError)
             .toast($toast)
             .task {
+                avatarStore.configure(scope: OctopusAvatarCatalog.scope(
+                    profileID: session.profile?.id.uuidString,
+                    username: session.user?.username))
                 cacheSizeText = await cacheSizeLabel()
+                await loadCounts()
             }
             .onReceive(session.capabilities.objectWillChange) { _ in
                 capabilityTick += 1
@@ -242,6 +86,295 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Header + profile card
+
+    private var headerSection: some View {
+        Section {
+            Text("设置")
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(Theme.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(
+            top: Theme.spacingS,
+            leading: Theme.spacingXL,
+            bottom: 0,
+            trailing: Theme.spacingXL))
+    }
+
+    private var profileSection: some View {
+        Section {
+            VStack(spacing: 0) {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: Theme.spacingM) {
+                            profileTopContent
+                        }
+                    } else {
+                        HStack(spacing: Theme.spacingM) {
+                            profileTopContent
+                        }
+                    }
+                }
+                .padding(Theme.spacingL)
+
+                Rectangle()
+                    .fill(Theme.borderSubtle)
+                    .frame(height: 1)
+                    .padding(.horizontal, Theme.spacingL)
+
+                Button {
+                    showingChannel = true
+                } label: {
+                    ConnectionStatusLine(
+                        monitor: session.channelMonitor,
+                        kind: session.currentChannel,
+                        isConnected: session.api != nil,
+                        modeLabel: session.profile?.mode.label ?? "自动选路")
+                        .padding(.horizontal, Theme.spacingL)
+                        .frame(minHeight: Theme.minTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .background(
+                Theme.settingsCard,
+                in: RoundedRectangle(
+                    cornerRadius: Theme.radiusBubble, style: .continuous))
+            .contextMenu {
+                if let user = session.user {
+                    Button {
+                        UIPasteboard.general.string = user.username
+                        Haptics.light()
+                        toast = .success("用户名已复制")
+                    } label: {
+                        Label("复制用户名", systemImage: "doc.on.doc")
+                    }
+                }
+            }
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(
+            top: 0,
+            leading: Theme.spacingXL,
+            bottom: 0,
+            trailing: Theme.spacingXL))
+    }
+
+    @ViewBuilder
+    private var profileTopContent: some View {
+        Button {
+            showingAvatarPicker = true
+        } label: {
+            AvatarView(
+                name: session.user?.displayTitle ?? "?",
+                id: session.user?.id,
+                imageURL: session.user?.avatarURL.flatMap {
+                    session.api?.absoluteURL(serverRelativePath: $0)
+                },
+                octopusID: avatarStore.selectedID,
+                size: Theme.settingsAvatar,
+                cornerRadius: Theme.radiusCard
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("更换头像")
+
+        Button {
+            showingAccount = true
+        } label: {
+            HStack(spacing: Theme.spacingS) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.user?.displayTitle ?? "未登录")
+                        .font(Typography.title.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text(profileSubtitle)
+                        .font(Typography.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(Typography.symbol(Typography.caption)
+                        .weight(.semibold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .frame(minHeight: Theme.settingsAvatar)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 「管理员 · @username」from real account data; no role on
+    /// record → just the handle, never an invented title.
+    private var profileSubtitle: String {
+        guard let user = session.user else { return "点击登录" }
+        let handle = "@" + user.username
+        guard let role = user.role, !role.isEmpty else { return handle }
+        let roleText = role == "admin" ? "管理员" : role
+        return roleText + " · " + handle
+    }
+
+    // MARK: - Groups
+
+    private var accountSection: some View {
+        Section {
+            settingsLink("账号与偏好", systemImage: "person.crop.circle") {
+                AccountSettingsView()
+            }
+        }
+        .listRowBackground(Theme.settingsCard)
+        .listRowSeparatorTint(Theme.borderSubtle)
+    }
+
+    private var dataSection: some View {
+        Section {
+            capabilityLink(
+                .knowledge, systemImage: "books.vertical",
+                value: knowledgeCountText
+            ) {
+                KnowledgeListView()
+            }
+            // No cheap cross-expert total exists (cron is per-agent),
+            // so the value stays "—" rather than a fabricated count.
+            capabilityLink(.cron, systemImage: "clock.badge", value: "—") {
+                CronListView(initialAgentId: nil)
+            }
+            capabilityLink(
+                .usage, systemImage: "chart.bar", value: usageValueText
+            ) {
+                UsageView()
+            }
+        }
+        .listRowBackground(Theme.settingsCard)
+        .listRowSeparatorTint(Theme.borderSubtle)
+    }
+
+    private var voiceSection: some View {
+        Section {
+            capabilityLink(.voice, systemImage: "waveform", value: nil) {
+                VoiceSettingsView()
+            }
+            settingsLink("语音通话", systemImage: "phone") {
+                VoiceCallSettingsView()
+            }
+            connectAppsLink
+        }
+        .listRowBackground(Theme.settingsCard)
+        .listRowSeparatorTint(Theme.borderSubtle)
+    }
+
+    private var serverSection: some View {
+        Section {
+            NavigationLink {
+                ChannelSettingsView()
+            } label: {
+                SettingsRow(icon: "network", title: "服务器通道")
+                    .frame(minHeight: Theme.settingsRowHeight)
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                Button {
+                    copyServerAddress()
+                } label: {
+                    Label("复制地址", systemImage: "doc.on.doc")
+                }
+                .tint(Theme.textSecondary)
+            }
+            .contextMenu {
+                Button {
+                    copyServerAddress()
+                } label: {
+                    Label("复制地址", systemImage: "doc.on.doc")
+                }
+            }
+            valueRow(
+                icon: "checkmark.circle", title: "状态",
+                value: session.api == nil ? "未连接" : "已登录")
+            valueRow(
+                icon: "internaldrive", title: "本地缓存",
+                value: cacheSizeText)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        Task { await clearCache() }
+                    } label: {
+                        Label("清除缓存", systemImage: "trash")
+                    }
+                }
+                .contextMenu {
+                    Button(role: .destructive) {
+                        Task { await clearCache() }
+                    } label: {
+                        Label("清除缓存", systemImage: "trash")
+                    }
+                }
+        }
+        .listRowBackground(Theme.settingsCard)
+        .listRowSeparatorTint(Theme.borderSubtle)
+    }
+
+    private var aboutSection: some View {
+        Section {
+            valueRow(icon: "info.circle", title: "应用", value: "Octop")
+            valueRow(
+                icon: "number", title: "版本", value: Self.versionText)
+            valueRow(
+                icon: "iphone", title: "客户端",
+                value: "iOS 原生（SwiftUI）")
+            settingsLink("崩溃日志", systemImage: "ladybug") {
+                CrashLogView()
+            }
+        }
+        .listRowBackground(Theme.settingsCard)
+        .listRowSeparatorTint(Theme.borderSubtle)
+    }
+
+    private var logoutSection: some View {
+        Section {
+            Button(role: .destructive) {
+                showingLogoutConfirm = true
+            } label: {
+                HStack {
+                    Spacer()
+                    Group {
+                        if isLoggingOut {
+                            ProgressView()
+                                .transition(.opacity)
+                        } else {
+                            Text("退出登录")
+                                .transition(.opacity)
+                        }
+                    }
+                    Spacer()
+                }
+                .frame(minHeight: Theme.settingsRowHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .disabled(isLoggingOut)
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    showingLogoutConfirm = true
+                } label: {
+                    Label(
+                        "退出登录",
+                        systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            }
+            .animation(
+                Theme.quick(reduceMotion: reduceMotion),
+                value: isLoggingOut
+            )
+        }
+        .listRowBackground(Theme.settingsCard)
+        .listRowSeparatorTint(Theme.borderSubtle)
+    }
+
+    // MARK: - Row builders
+
     private func settingsLink<Destination: View>(
         _ title: String,
         systemImage: String,
@@ -251,8 +384,21 @@ struct SettingsView: View {
             destination()
         } label: {
             SettingsRow(icon: systemImage, title: title)
-                .frame(minHeight: Theme.minTouchTarget)
+                .frame(minHeight: Theme.settingsRowHeight)
         }
+    }
+
+    private func valueRow(icon: String, title: String, value: String)
+        -> some View
+    {
+        SettingsRow(icon: icon, title: title) {
+            Text(value)
+                .font(Typography.secondary)
+                .foregroundStyle(Theme.textSecondary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .frame(minHeight: Theme.settingsRowHeight)
     }
 
     /// Capability row: proven-unsupported servers get the greyed
@@ -261,6 +407,7 @@ struct SettingsView: View {
     private func capabilityLink<Destination: View>(
         _ capability: Capability,
         systemImage: String,
+        value: String?,
         @ViewBuilder destination: () -> Destination
     ) -> some View {
         let state = session.capabilities.state(of: capability)
@@ -272,9 +419,18 @@ struct SettingsView: View {
                 title: capability.title,
                 subtitle: state == .unsupported
                     ? "当前服务端不支持，请升级服务端" : nil,
-                isMuted: state == .unsupported)
-                .frame(minHeight: Theme.minTouchTarget)
-                .opacity(state == .unsupported ? 0.75 : 1.0)
+                isMuted: state == .unsupported
+            ) {
+                if let value {
+                    Text(value)
+                        .font(Typography.secondary)
+                        .foregroundStyle(Theme.textSecondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+            }
+            .frame(minHeight: Theme.settingsRowHeight)
+            .opacity(state == .unsupported ? 0.75 : 1.0)
         }
     }
 
@@ -302,27 +458,39 @@ struct SettingsView: View {
                             ProgressView().controlSize(.small)
                         }
                     })
-                    .frame(minHeight: Theme.minTouchTarget)
+                    .frame(minHeight: Theme.settingsRowHeight)
                     .opacity(state.isGreyed ? 0.75 : 1.0)
             }
         }
     }
 
-    /// Small icon + title tile for the profile quick entries (XHS style:
-    /// symbol on top, text below, all secondary tone).
-    private func quickEntry(icon: String, title: String) -> some View {
-        VStack(spacing: Theme.spacingXS) {
-            Image(systemName: icon)
-                .font(Typography.symbol(Typography.secondary))
-                .foregroundStyle(Theme.accent)
-                .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
-            Text(title)
-                .font(Typography.secondary)
-                .foregroundStyle(Theme.textSecondary)
+    // MARK: - Data
+
+    /// Real trailing values for the data group. Failures (including
+    /// unsupported servers) leave "—"; nothing is estimated.
+    private func loadCounts() async {
+        guard let api = session.api else { return }
+        if let bases: [KnowledgeBase] = try? await api.send(
+            method: "GET", path: "/api/knowledge-bases"
+        ) {
+            knowledgeCountText = "\(bases.count)"
         }
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: Theme.minTouchTarget)
-        .contentShape(Rectangle())
+        if let summary: UsageSummary = try? await api.send(
+            method: "GET", path: "/api/usage/summary",
+            query: [
+                URLQueryItem(name: "window", value: "last_30d"),
+                URLQueryItem(name: "granularity", value: "by_day"),
+            ]
+        ) {
+            usageValueText = Self.groupedNumber(summary.totalTokens)
+        }
+    }
+
+    private static func groupedNumber(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        return formatter.string(from: NSNumber(value: value))
+            ?? "\(value)"
     }
 
     private func copyServerAddress() {
@@ -333,7 +501,9 @@ struct SettingsView: View {
     }
 
     private func cacheSizeLabel() async -> String {
-        guard let bytes = await session.cache?.totalBytes() else { return "暂不可用" }
+        guard let bytes = await session.cache?.totalBytes() else {
+            return "暂不可用"
+        }
         return ByteSizeText.string(bytes) ?? "0 B"
     }
 
@@ -362,33 +532,55 @@ struct SettingsView: View {
     }
 
     static var versionText: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        let version = Bundle.main.infoDictionary?[
+            "CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let build = Bundle.main.infoDictionary?[
+            "CFBundleVersion"] as? String ?? "1"
         return "\(version) (\(build))"
     }
 }
 
-/// 服务器通道入口行的摘要文字：当前通道 + 延迟 + 当前生效地址。
-/// 直接观察 monitor.lastResults——AppSession 的 @Published 不含
-/// monitor 内部状态，探测完成后延迟须由本视图自行刷新。
-private struct ChannelSummaryLine: View {
+/// Profile-card connection line: status dot + channel + real probe
+/// latency (omitted when no probe result exists) on the left,
+/// routing mode on the right. Observes the monitor directly —
+/// AppSession's @Published does not include monitor internals, so
+/// latency must refresh from here after a probe lands. The raw
+/// server URL is deliberately not shown on the card.
+private struct ConnectionStatusLine: View {
     @ObservedObject var monitor: ChannelMonitor
     let kind: ChannelKind?
-    let address: String
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let isConnected: Bool
+    let modeLabel: String
 
     var body: some View {
-        Text(summary)
-            .font(Typography.caption)
-            .foregroundStyle(Theme.textTertiary)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-            .truncationMode(.middle)
+        HStack(spacing: Theme.spacingS) {
+            Circle()
+                .fill(isConnected ? Theme.success : Theme.textTertiary)
+                .frame(width: 8, height: 8)
+            Text(statusText)
+                .font(Typography.secondary)
+                .foregroundStyle(Theme.textSecondary)
+                .monospacedDigit()
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Text(modeLabel)
+                .font(Typography.secondary)
+                .foregroundStyle(Theme.textSecondary)
+            Image(systemName: "chevron.right")
+                .font(Typography.symbol(Typography.caption)
+                    .weight(.semibold))
+                .foregroundStyle(Theme.textTertiary)
+        }
     }
 
-    private var summary: String {
-        guard let kind else { return address }
-        let latency = monitor.lastResults[kind]?.latencyMS
-        let suffix = latency.map { " · \($0)ms" } ?? ""
-        return "\(kind.label)\(suffix) · \(address)"
+    private var statusText: String {
+        guard isConnected else { return "未连接" }
+        guard let kind else { return "已连接" }
+        var text = kind.label + "已连接"
+        if let result = monitor.lastResults[kind], result.ok,
+           let latency = result.latencyMS {
+            text += " \(latency) ms"
+        }
+        return text
     }
 }

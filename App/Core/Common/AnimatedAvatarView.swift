@@ -75,6 +75,8 @@ struct AnimatedAvatarView: View {
                     name: fallbackName,
                     id: fallbackID,
                     imageURL: fallbackImageURL,
+                    octopusID: OctopusAvatarCatalog.assignedID(
+                        forExpertID: fallbackID),
                     size: size,
                     cornerRadius: size / 2
                 )

@@ -35,6 +35,10 @@ struct AvatarView: View {
     var name: String
     var id: String?
     var imageURL: URL?
+    /// Bundled octopus style shown when there is no server avatar
+    /// (user's local choice / expert's hash-assigned skin). Server
+    /// image always wins; see OctopusAvatarCatalog priority rule.
+    var octopusID: String?
     var size: CGFloat = 48
     /// nil → rounded square at 28% of the edge; pass `size / 2` for
     /// circular contexts (call screen).
@@ -52,17 +56,27 @@ struct AvatarView: View {
                     case .success(let image):
                         image.resizable().scaledToFill()
                     default:
-                        initialTile
+                        fallbackTile
                     }
                 }
             } else {
-                initialTile
+                fallbackTile
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(
             cornerRadius: effectiveRadius, style: .continuous))
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var fallbackTile: some View {
+        if let octopusID {
+            OctopusAvatarImage(
+                id: octopusID, size: size, cornerRadius: effectiveRadius)
+        } else {
+            initialTile
+        }
     }
 
     private var initialTile: some View {

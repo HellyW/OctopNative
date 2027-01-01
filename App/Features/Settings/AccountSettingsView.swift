@@ -1,9 +1,12 @@
 import SwiftUI
+import UIKit
 
 /// Account profile (display name), password change, and preferences
 /// (locale). All through the official auth/preferences endpoints.
+/// The octopus avatar choice is local-only (see OctopusAvatarStore).
 struct AccountSettingsView: View {
     @EnvironmentObject private var session: AppSession
+    @ObservedObject private var avatarStore = OctopusAvatarStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -17,7 +20,53 @@ struct AccountSettingsView: View {
     var body: some View {
         List {
             Section("资料") {
-                LabeledContent("用户名", value: session.user?.username ?? "—")
+                NavigationLink {
+                    AvatarPickerView()
+                } label: {
+                    HStack(spacing: Theme.spacingM) {
+                        AvatarView(
+                            name: session.user?.displayTitle ?? "?",
+                            id: session.user?.id,
+                            imageURL: session.user?.avatarURL.flatMap {
+                                session.api?.absoluteURL(
+                                    serverRelativePath: $0)
+                            },
+                            octopusID: avatarStore.selectedID,
+                            size: Theme.minTouchTarget,
+                            cornerRadius: Theme.radiusField
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("头像")
+                                .font(Typography.body)
+                                .foregroundStyle(Theme.textPrimary)
+                            Text(OctopusAvatarCatalog.displayName(
+                                for: avatarStore.selectedID))
+                                .font(Typography.caption)
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                    }
+                    .frame(minHeight: Theme.settingsRowHeight)
+                }
+                HStack {
+                    Text("用户名")
+                    Spacer()
+                    Text(session.user?.username ?? "—")
+                        .foregroundStyle(Theme.textSecondary)
+                    if let username = session.user?.username {
+                        Button {
+                            UIPasteboard.general.string = username
+                            Haptics.light()
+                            noticeMessage = "用户名已复制。"
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(Typography.symbol(Typography.caption))
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("复制用户名")
+                    }
+                }
+                .frame(minHeight: Theme.minTouchTarget)
                 if let role = session.user?.role {
                     LabeledContent("角色", value: role)
                 }
@@ -96,6 +145,9 @@ struct AccountSettingsView: View {
         .navigationTitle("账号")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            avatarStore.configure(scope: OctopusAvatarCatalog.scope(
+                profileID: session.profile?.id.uuidString,
+                username: session.user?.username))
             displayName = session.user?.displayName ?? ""
             await loadPreferences()
         }

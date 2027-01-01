@@ -33,6 +33,11 @@ struct SettingsRow<Trailing: View>: View {
             }
         }
         .padding(.vertical, Theme.spacingXS)
+        // Hairline separator starts under the title text, not the
+        // icon tile (inset-grouped row leading ≈ spacingXL).
+        .alignmentGuide(.listRowSeparatorLeading) { _ in
+            Theme.spacingXL + Theme.settingsIcon + Theme.spacingM
+        }
     }
 
     private var leading: some View {
