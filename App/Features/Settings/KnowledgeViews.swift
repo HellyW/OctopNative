@@ -17,6 +17,8 @@ struct KnowledgeListView: View {
     @State private var newName = ""
     @State private var newDescription = ""
     @State private var newShared = false
+    /// Global frames of visible rows, for the delete shatter burst.
+    @State private var rowFrames: [String: CGRect] = [:]
 
     private var canCreate: Bool {
         guard let user = session.user else { return false }
@@ -93,6 +95,19 @@ struct KnowledgeListView: View {
                                     Task { await delete(base) }
                                 } label: {
                                     Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.onAppear {
+                                    rowFrames[base.id] =
+                                        proxy.frame(in: .global)
+                                }
+                                .onChange(
+                                    of: proxy.frame(in: .global)
+                                ) { _, frame in
+                                    rowFrames[base.id] = frame
                                 }
                             }
                         }
@@ -225,6 +240,11 @@ struct KnowledgeListView: View {
                 path: "/api/knowledge-bases/"
                     + APIClient.encodeComponent(base.knowledgeBaseId)
             )
+            if let frame = rowFrames[base.id] {
+                ParticleShatter.burst(
+                    text: base.name, frame: frame
+                )
+            }
             withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
                 bases.removeAll { $0.id == base.id }
             }
@@ -251,6 +271,8 @@ struct KnowledgeDocumentsView: View {
     @State private var showingFileImporter = false
     @State private var showingNewText = false
     @State private var noticeMessage: String?
+    /// Global frames of visible rows, for the delete shatter burst.
+    @State private var rowFrames: [String: CGRect] = [:]
 
     private var canWrite: Bool {
         base.canWrite(user: session.user)
@@ -284,6 +306,19 @@ struct KnowledgeDocumentsView: View {
                 Section {
                     ForEach(documents) { document in
                         row(document)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.onAppear {
+                                        rowFrames[document.id] =
+                                            proxy.frame(in: .global)
+                                    }
+                                    .onChange(
+                                        of: proxy.frame(in: .global)
+                                    ) { _, frame in
+                                        rowFrames[document.id] = frame
+                                    }
+                                }
+                            }
                             .swipeActions(edge: .leading, allowsFullSwipe: false) {
                                 if canWrite && !document.isDir {
                                     Button {
@@ -532,6 +567,11 @@ struct KnowledgeDocumentsView: View {
                 path: documentsPath + "/"
                     + APIClient.encodeComponent(document.documentId)
             )
+            if let frame = rowFrames[document.id] {
+                ParticleShatter.burst(
+                    text: document.filename, frame: frame
+                )
+            }
             withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
                 documents.removeAll { $0.id == document.id }
             }

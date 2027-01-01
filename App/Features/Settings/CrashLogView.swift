@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 「崩溃日志」页：本地记录列表 + 一键导出（系统分享面板）+ 清空。
 /// 数据仅存本机（Application Support/OctopCrash），不上传。
@@ -52,6 +53,15 @@ struct CrashLogView: View {
             titleVisibility: .visible
         ) {
             Button("清空", role: .destructive) {
+                ParticleShatter.burst(
+                    text: "崩溃日志",
+                    frame: CGRect(
+                        x: UIScreen.main.bounds.midX,
+                        y: UIScreen.main.bounds.midY,
+                        width: 1, height: 1
+                    ),
+                    tint: Theme.destructive
+                )
                 CrashLogVault.clearAll()
                 Task { await refresh() }
             }

@@ -13,6 +13,8 @@ struct ThreadListView: View {
     @State private var threads: [ThreadSummary] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
+    /// Global frames of visible rows, for the delete shatter burst.
+    @State private var rowFrames: [String: CGRect] = [:]
 
     var body: some View {
         NavigationStack {
@@ -51,6 +53,20 @@ struct ThreadListView: View {
                                     Task { await delete(thread) }
                                 } label: {
                                     Label("删除", systemImage: "trash")
+                                }
+                            }
+                            .background {
+                                // Row frame for the delete shatter burst.
+                                GeometryReader { proxy in
+                                    Color.clear.onAppear {
+                                        rowFrames[thread.threadId] =
+                                            proxy.frame(in: .global)
+                                    }
+                                    .onChange(
+                                        of: proxy.frame(in: .global)
+                                    ) { _, frame in
+                                        rowFrames[thread.threadId] = frame
+                                    }
                                 }
                             }
                         }
@@ -184,6 +200,11 @@ struct ThreadListView: View {
         do {
             try await api.sendVoid(method: "DELETE", path: threadPath(thread))
             Haptics.light()
+            if let frame = rowFrames[thread.threadId] {
+                ParticleShatter.burst(
+                    text: thread.displayTitle, frame: frame
+                )
+            }
             withAnimation {
                 threads.removeAll { $0.threadId == thread.threadId }
             }

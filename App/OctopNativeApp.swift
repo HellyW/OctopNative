@@ -68,6 +68,9 @@ struct RootView: View {
                     value: session.channelNotice
                 )
         }
+        .overlay {
+            ParticleShatter.Overlay()
+        }
         .onChange(of: scenePhase) { _, phase in
             session.isForeground = phase == .active
         }

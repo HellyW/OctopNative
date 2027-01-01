@@ -17,6 +17,8 @@ struct CronListView: View {
     @State private var noticeMessage: String?
     @State private var showingCreate = false
     @State private var isUnsupported = false
+    /// Global frames of visible rows, for the delete shatter burst.
+    @State private var rowFrames: [String: CGRect] = [:]
 
     var body: some View {
         List {
@@ -53,6 +55,19 @@ struct CronListView: View {
                 } else {
                     ForEach(jobs) { job in
                         jobRow(job)
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.onAppear {
+                                        rowFrames[job.id] =
+                                            proxy.frame(in: .global)
+                                    }
+                                    .onChange(
+                                        of: proxy.frame(in: .global)
+                                    ) { _, frame in
+                                        rowFrames[job.id] = frame
+                                    }
+                                }
+                            }
                             .swipeActions(edge: .leading, allowsFullSwipe: false) {
                                 Button {
                                     Haptics.light()
@@ -319,6 +334,11 @@ struct CronListView: View {
                 method: "DELETE",
                 path: cronPath + "/" + APIClient.encodeComponent(job.id)
             )
+            if let frame = rowFrames[job.id] {
+                ParticleShatter.burst(
+                    text: job.displayName, frame: frame
+                )
+            }
             withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
                 jobs.removeAll { $0.id == job.id }
             }

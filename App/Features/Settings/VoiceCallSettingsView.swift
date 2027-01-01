@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 「设置 → 语音通话」: the user's own DashScope key (Keychain,
 /// shown only as a tail hint), endpoint/model, voices and call
@@ -87,6 +88,15 @@ struct VoiceCallSettingsView: View {
             if keyHint != nil {
                 Button("删除 Key", role: .destructive) {
                     Haptics.warning()
+                    ParticleShatter.burst(
+                        text: "API Key",
+                        frame: CGRect(
+                            x: UIScreen.main.bounds.midX,
+                            y: UIScreen.main.bounds.midY,
+                            width: 1, height: 1
+                        ),
+                        tint: Theme.destructive
+                    )
                     CallSettings.deleteAPIKey()
                     keyInput = ""
                     refreshKeyHint()

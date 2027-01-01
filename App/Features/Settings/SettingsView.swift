@@ -341,6 +341,17 @@ struct SettingsView: View {
         guard let cache = session.cache else { return }
         let cleared = await cache.removeAll()
         guard session.cache === cache else { return }
+        if cleared {
+            ParticleShatter.burst(
+                text: cacheSizeText,
+                frame: CGRect(
+                    x: UIScreen.main.bounds.midX,
+                    y: UIScreen.main.bounds.midY,
+                    width: 1, height: 1
+                ),
+                tint: Theme.textSecondary
+            )
+        }
         cacheSizeText = await cacheSizeLabel()
         if cleared {
             Haptics.success()

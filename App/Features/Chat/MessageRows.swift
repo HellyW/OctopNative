@@ -25,12 +25,18 @@ struct MessageRow: View {
     var onSpeak: () -> Void
 
     @State private var reasoningExpanded = false
+    /// Left-swipe distance of a queued bubble while the finger drags.
+    @State private var queueSwipeOffset: CGFloat = 0
 
     /// Muse: the user bubble never exceeds ~75% of the screen width;
     /// longer drafts wrap inside.
     private var bubbleMaxWidth: CGFloat? {
         UIScreen.main.bounds.width * 0.75
     }
+
+    /// Swipe-to-cancel threshold for queued bubbles: past this the
+    /// release shatters the bubble instead of springing back.
+    private static let queueSwipeCancelX: CGFloat = -80
 
     var body: some View {
         Group {
@@ -137,6 +143,20 @@ struct MessageRow: View {
                         .foregroundStyle(Theme.textPrimary)
                         .opacity(message.isQueued ? 0.55 : 1.0)
                         .frame(maxWidth: bubbleMaxWidth, alignment: .trailing)
+                        .background {
+                            // Global frame of the bubble for the
+                            // shatter burst on swipe-delete.
+                            GeometryReader { proxy in
+                                Color.clear.onAppear {
+                                    bubbleFrame = proxy.frame(in: .global)
+                                }
+                                .onChange(
+                                    of: proxy.frame(in: .global)
+                                ) { _, frame in
+                                    bubbleFrame = frame
+                                }
+                            }
+                        }
                 }
                 ForEach(message.attachments) { attachment in
                     AttachmentView(
@@ -149,7 +169,7 @@ struct MessageRow: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
                 if message.isQueued {
-                    Text("排队中，上一条回复完自动发送 · 长按取消")
+                    Text("排队中，上一条回复完自动发送 · 左滑删除")
                         .font(Typography.micro)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -160,6 +180,54 @@ struct MessageRow: View {
                 }
             }
         }
+        .offset(x: queueSwipeOffset)
+        .gesture(queuedSwipeIfAny)
+    }
+
+    /// Only queued bubbles carry the swipe gesture — a plain scroll
+    /// starting on any other user bubble must stay with the list.
+    @GestureBuilder private var queuedSwipeIfAny: some Gesture {
+        if message.isQueued {
+            queuedSwipe
+        }
+    }
+
+    /// Left-swipe a queued bubble to cancel it: the bubble tracks the
+    /// finger, and past the threshold the release shatters it into
+    /// particles (ParticleShatter) instead of springing back.
+    private var queuedSwipe: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                guard message.isQueued,
+                      abs(value.translation.width) > abs(value.translation.height)
+                else { return }
+                queueSwipeOffset = min(0, value.translation.width)
+            }
+            .onEnded { value in
+                let offset = queueSwipeOffset
+                withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
+                    queueSwipeOffset = 0
+                }
+                guard message.isQueued, offset < Self.queueSwipeCancelX
+                else { return }
+                // Capture the bubble frame before the row vanishes,
+                // then shatter it as the removal takes effect.
+                let frame = bubbleGlobalFrame ?? .zero
+                let text = message.text
+                onCancelQueued()
+                if !text.isEmpty {
+                    ParticleShatter.burst(
+                        text: text, frame: frame,
+                        tint: Theme.textSecondary
+                    )
+                }
+            }
+    }
+
+    @State private var bubbleFrame: CGRect = .zero
+
+    private var bubbleGlobalFrame: CGRect? {
+        bubbleFrame == .zero ? nil : bubbleFrame
     }
 
     private var assistantBody: some View {

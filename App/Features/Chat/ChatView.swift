@@ -62,6 +62,9 @@ private struct ChatContentView: View {
     @State private var pullProgress: CGFloat = 0
     /// Brief notice after a cancelled pull ("已取消").
     @State private var pullNotice: String?
+    /// Global frames of pending-attachment chips, for the remove
+    /// shatter burst.
+    @State private var pendingFrames: [String: CGRect] = [:]
     /// One shared simultaneous drag analysis: left swipe opens the
     /// drawer, long hold (≈1.3 s, <10 pt travel) starts the new-chat
     /// ring, pull-down dismisses the keyboard, pull-up at the bottom
@@ -1076,6 +1079,17 @@ private struct ChatContentView: View {
         }
         .padding(.leading, Theme.spacingS)
         .themeCard(radius: Theme.radiusField)
+        .background {
+            // Global frame for the remove shatter burst.
+            GeometryReader { proxy in
+                Color.clear.onAppear {
+                    pendingFrames[pending.id] = proxy.frame(in: .global)
+                }
+                .onChange(of: proxy.frame(in: .global)) { _, frame in
+                    pendingFrames[pending.id] = frame
+                }
+            }
+        }
         // Swipe up or long-press also removes; the x button above
         // remains the discoverable, VoiceOver-friendly path. The drag
         // is vertical-only and needs real travel, so horizontal strip
@@ -1100,6 +1114,12 @@ private struct ChatContentView: View {
 
     private func removePending(_ pending: PendingAttachment) {
         Haptics.light()
+        if let frame = pendingFrames[pending.id] {
+            ParticleShatter.burst(
+                text: pending.filename, frame: frame
+            )
+        }
+        pendingFrames[pending.id] = nil
         withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
             viewModel.removeAttachment(id: pending.id)
         }
