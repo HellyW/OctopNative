@@ -14,13 +14,24 @@ struct ConversationSummary: Identifiable, Equatable {
     var pinnedThreadIds: [String]
     var turnActive: Bool
     var threadTitles: [String]
+    /// Every thread of this expert, shown when the row is expanded.
+    var threads: [ThreadSummary]
 
     var id: String { agent.agentId }
+
+    /// Same ordering as the thread drawer: pinned first, then newest.
+    var sortedThreads: [ThreadSummary] {
+        threads.sorted { lhs, rhs in
+            if lhs.pinned != rhs.pinned { return lhs.pinned }
+            return (lhs.lastActive ?? .distantPast)
+                > (rhs.lastActive ?? .distantPast)
+        }
+    }
 }
 
-/// 「会话」tab: conversation list. Tapping a row opens the expert's most
-/// recent thread (creating one when none exists); older threads are
-/// reachable from inside the chat page.
+/// 「会话」tab: one row per expert. Tapping the row folds its threads
+/// in and out; tapping a thread opens that specific conversation (an
+/// expert with no thread yet still creates one).
 struct ConversationsView: View {
     @EnvironmentObject private var session: AppSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,6 +43,7 @@ struct ConversationsView: View {
     @State private var openingAgentId: String?
     @State private var route: ChatRoute?
     @State private var detailAgent: AgentSummary?
+    @State private var expandedAgentIds: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -47,21 +59,37 @@ struct ConversationsView: View {
                     )
                     .transition(.opacity)
                 } else {
-                    List(filteredSummaries) { summary in
-                        conversationRow(summary)
-                            .listRowInsets(EdgeInsets(
-                                top: Theme.spacingM,
-                                leading: Theme.screenMargin,
-                                bottom: Theme.spacingM,
-                                trailing: Theme.screenMargin))
-                            .listRowSeparatorTint(Theme.borderStrong)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in
-                                Theme.screenMargin + Theme.avatarRow
-                                    + Theme.spacingM
+                    List {
+                        ForEach(filteredSummaries) { summary in
+                            conversationRow(summary)
+                                .listRowInsets(EdgeInsets(
+                                    top: Theme.spacingM,
+                                    leading: Theme.screenMargin,
+                                    bottom: Theme.spacingM,
+                                    trailing: Theme.screenMargin))
+                                .listRowSeparatorTint(Theme.borderStrong)
+                                .alignmentGuide(.listRowSeparatorLeading) { _ in
+                                    Theme.screenMargin + Theme.avatarRow
+                                        + Theme.spacingM
+                                }
+                                .listRowBackground(
+                                    summary.pinned
+                                        ? Theme.overlaySubtle : Theme.bg)
+                            if expandedAgentIds.contains(summary.id) {
+                                ForEach(summary.sortedThreads) { thread in
+                                    threadRow(thread, summary: summary)
+                                        .listRowInsets(EdgeInsets(
+                                            top: Theme.spacingXS,
+                                            leading: Theme.screenMargin
+                                                + Theme.avatarRow
+                                                + Theme.spacingM,
+                                            bottom: Theme.spacingXS,
+                                            trailing: Theme.screenMargin))
+                                        .listRowSeparatorTint(Theme.borderSubtle)
+                                        .listRowBackground(Theme.bg)
+                                }
                             }
-                            .listRowBackground(
-                                summary.pinned
-                                    ? Theme.overlaySubtle : Theme.bg)
+                        }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
@@ -120,11 +148,13 @@ struct ConversationsView: View {
 
     private func conversationRow(_ summary: ConversationSummary) -> some View {
         Button {
-            Task { await open(summary) }
+            Haptics.selection()
+            toggleExpanded(summary)
         } label: {
             ConversationRow(
                 summary: summary,
-                isOpening: openingAgentId == summary.id
+                isOpening: openingAgentId == summary.id,
+                isExpanded: expandedAgentIds.contains(summary.id)
             )
         }
         .buttonStyle(.plain)
@@ -166,7 +196,7 @@ struct ConversationsView: View {
             Button {
                 Task { await open(summary) }
             } label: {
-                Label("打开对话", systemImage: "bubble.left.and.bubble.right")
+                Label("打开最新对话", systemImage: "bubble.left.and.bubble.right")
             }
             if summary.unreadCount > 0 {
                 Button {
@@ -194,6 +224,45 @@ struct ConversationsView: View {
             }
         } preview: {
             ConversationPreviewView(summary: summary)
+        }
+    }
+
+    /// Tapping the expert row folds its threads in and out; an expert
+    /// without any thread keeps the old behaviour (open a fresh one).
+    private func toggleExpanded(_ summary: ConversationSummary) {
+        guard summary.threads.count > 1 else {
+            Task { await open(summary) }
+            return
+        }
+        withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
+            if expandedAgentIds.contains(summary.id) {
+                expandedAgentIds.remove(summary.id)
+            } else {
+                expandedAgentIds.insert(summary.id)
+            }
+        }
+    }
+
+    private func threadRow(
+        _ thread: ThreadSummary, summary: ConversationSummary
+    ) -> some View {
+        Button {
+            route = ChatRoute(agent: summary.agent, thread: thread)
+        } label: {
+            ThreadDrawerRow(thread: thread, isCurrent: false)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                route = ChatRoute(agent: summary.agent, thread: thread)
+            } label: {
+                Label("打开对话", systemImage: "bubble.left.and.bubble.right")
+            }
+            Button {
+                detailAgent = summary.agent
+            } label: {
+                Label("专家详情", systemImage: "person.crop.circle")
+            }
         }
     }
 
@@ -347,7 +416,8 @@ struct ConversationsView: View {
             pinned: pinned,
             pinnedThreadIds: pinnedThreadIds,
             turnActive: turnActive,
-            threadTitles: threads.compactMap { $0.title }
+            threadTitles: threads.compactMap { $0.title },
+            threads: threads
         )
     }
 
@@ -547,6 +617,7 @@ struct ConversationRow: View {
 
     var summary: ConversationSummary
     var isOpening: Bool
+    var isExpanded: Bool = false
 
     var body: some View {
         HStack(spacing: Theme.spacingM) {
@@ -587,6 +658,17 @@ struct ConversationRow: View {
                         Text(ChatTimeFormatter.string(from: lastActive))
                             .font(Typography.micro.monospacedDigit())
                             .foregroundStyle(Theme.textTertiary)
+                    }
+                    if summary.threads.count > 1 {
+                        Image(systemName: "chevron.down")
+                            .font(Typography.symbol(Typography.micro))
+                            .foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                            .animation(
+                                Theme.quick(reduceMotion: reduceMotion),
+                                value: isExpanded
+                            )
+                            .accessibilityLabel(isExpanded ? "收起对话" : "展开对话")
                     }
                 }
                 HStack(spacing: Theme.spacingS) {
