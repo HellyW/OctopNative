@@ -797,7 +797,7 @@ final class MarkdownBlockTests: XCTestCase {
             of: "# 标题\n\n- 一\n- 二\n\n> 引用\n\n---\n\n正文")
         XCTAssertEqual(blocks, [
             .heading(level: 1, text: "标题"),
-            .list(items: ["一", "二"], ordered: false),
+            .list(items: [.init(text: "一"), .init(text: "二")], ordered: false),
             .quote("引用"),
             .rule,
             .paragraph("正文"),
@@ -808,8 +808,8 @@ final class MarkdownBlockTests: XCTestCase {
         let blocks = MarkdownText.blocks(
             of: "1. 甲\n2. 乙\n\n| 列A | 列B |\n| --- | --- |\n| 1 | 2 |")
         XCTAssertEqual(blocks, [
-            .list(items: ["甲", "乙"], ordered: true),
-            .table(header: ["列A", "列B"], rows: [["1", "2"]]),
+            .list(items: [.init(text: "甲"), .init(text: "乙")], ordered: true),
+            .table(header: ["列A", "列B"], rows: [["1", "2"]], alignments: [.trailing, .trailing]),
         ])
     }
 
@@ -820,6 +820,40 @@ final class MarkdownBlockTests: XCTestCase {
         XCTAssertEqual(
             MarkdownText.blocks(of: "```\npartial"),
             [.code(language: nil, code: "partial")])
+    }
+
+    func testNestedTaskListAndImage() {
+        let blocks = MarkdownText.blocks(
+            of: "- [x] 完成\n  - 子项\n- [ ] 待办\n\n![图注](https://example.com/a.png)")
+        XCTAssertEqual(blocks, [
+            .list(items: [
+                .init(text: "完成", level: 0, checked: true),
+                .init(text: "子项", level: 1),
+                .init(text: "待办", level: 0, checked: false),
+            ], ordered: false),
+            .image(alt: "图注", url: "https://example.com/a.png"),
+        ])
+    }
+
+    func testTableDeclaredAlignments() {
+        let blocks = MarkdownText.blocks(
+            of: "| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| a | b | c |")
+        XCTAssertEqual(blocks, [
+            .table(
+                header: ["左", "中", "右"], rows: [["a", "b", "c"]],
+                alignments: [.leading, .center, .trailing]),
+        ])
+    }
+
+    func testNumericCellAndColumnWidths() {
+        XCTAssertTrue(MarkdownText.isNumericCell("1,234.5"))
+        XCTAssertTrue(MarkdownText.isNumericCell("98%"))
+        XCTAssertFalse(MarkdownText.isNumericCell("说明文字"))
+        let widths = MarkdownText.columnWidths(
+            header: ["名", "值"], rows: [["短", "123456789012345678901234567890"]])
+        XCTAssertEqual(widths.count, 2)
+        XCTAssertGreaterThanOrEqual(widths[0], 72)
+        XCTAssertLessThanOrEqual(widths[1], 220)
     }
 
     func testPartialTableStaysParagraph() {
@@ -1101,11 +1135,11 @@ final class MarkdownParseCacheTests: XCTestCase {
             switch block {
             case .heading(_, let text): return [text]
             case .paragraph(let text): return [text]
-            case .list(let items, _): return items
+            case .list(let items, _): return items.map(\.text)
             case .quote(let text): return [text]
-            case .table(let header, let rows):
+            case .table(let header, let rows, _):
                 return header + rows.flatMap { $0 }
-            case .code, .rule: return []
+            case .code, .image, .rule: return []
             }
         }
     }

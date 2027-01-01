@@ -14,7 +14,7 @@ struct MarkdownText: View {
     @State private var toast: ToastMessage?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.spacingM) {
+        VStack(alignment: .leading, spacing: Theme.spacingL) {
             ForEach(Array(Self.blocks(of: text).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -23,13 +23,28 @@ struct MarkdownText: View {
         .toast($toast)
     }
 
+    struct ListItem: Equatable {
+        var text: String
+        var level: Int = 0
+        var checked: Bool?
+    }
+
+    enum TableAlignment: Equatable {
+        case leading
+        case center
+        case trailing
+    }
+
     enum Block: Equatable {
         case heading(level: Int, text: String)
         case paragraph(String)
-        case list(items: [String], ordered: Bool)
+        case list(items: [ListItem], ordered: Bool)
         case quote(String)
-        case table(header: [String], rows: [[String]])
+        case table(
+            header: [String], rows: [[String]],
+            alignments: [TableAlignment])
         case code(language: String?, code: String)
+        case image(alt: String, url: String)
         case rule
     }
 
@@ -37,11 +52,19 @@ struct MarkdownText: View {
     private func blockView(_ block: Block) -> some View {
         switch block {
         case .heading(let level, let text):
-            Text(Self.attributed(text))
-                .font(Typography.markdownHeading(level: level))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, level <= 2 ? Theme.spacingS : 0)
+            VStack(alignment: .leading, spacing: Theme.spacingS) {
+                Text(Self.attributed(text))
+                    .font(Typography.markdownHeading(level: level))
+                    .foregroundStyle(Theme.textPrimary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if level <= 2 {
+                    Rectangle()
+                        .fill(Theme.borderSubtle)
+                        .frame(height: 1)
+                }
+            }
+            .padding(.top, level == 1 ? Theme.spacingS : 0)
         case .paragraph(let text):
             Text(Self.attributed(text))
                 .font(Typography.body)
@@ -51,24 +74,27 @@ struct MarkdownText: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .list(let items, let ordered):
-            VStack(alignment: .leading, spacing: Theme.spacingXS) {
+            VStack(alignment: .leading, spacing: Theme.spacingS) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: Theme.spacingS) {
-                        Text(ordered ? "\(index + 1)." : "•")
-                            .foregroundStyle(Theme.textSecondary)
-                            .frame(minWidth: 18, alignment: .trailing)
-                        Text(Self.attributed(item))
+                        listMarker(item, index: index, ordered: ordered)
+                        Text(Self.attributed(item.text))
                             .font(Typography.body)
                             .lineSpacing(Theme.readingLineSpacing)
+                            .foregroundStyle(
+                                item.checked == true
+                                    ? Theme.textTertiary : Theme.textPrimary)
+                            .strikethrough(item.checked == true)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(.leading, CGFloat(item.level) * Theme.spacingXL)
                 }
             }
         case .quote(let text):
-            HStack(spacing: Theme.spacingS) {
+            HStack(spacing: Theme.spacingM) {
                 RoundedRectangle(cornerRadius: Theme.radiusStroke, style: .continuous)
-                    .fill(Theme.borderStrong)
+                    .fill(Theme.accent)
                     .frame(width: 3)
                 Text(Self.attributed(text))
                     .font(Typography.body)
@@ -77,24 +103,20 @@ struct MarkdownText: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(.vertical, Theme.spacingM)
+            .padding(.horizontal, Theme.spacingL)
+            .background(
+                Theme.accentSoft,
+                in: RoundedRectangle(
+                    cornerRadius: Theme.radiusCard, style: .continuous))
             .fixedSize(horizontal: false, vertical: true)
-        case .table(let header, let rows):
-            ScrollView(.horizontal, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    tableRow(header, isHeader: true)
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        Divider()
-                        tableRow(row, isHeader: false)
-                    }
-                }
-                .padding(.vertical, Theme.spacingXS)
-            }
-            .themeCard(radius: Theme.radiusCard)
+        case .table(let header, let rows, let alignments):
+            tableView(header: header, rows: rows, alignments: alignments)
         case .code(let language, let code):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Theme.spacingS) {
-                    Text(language ?? "代码")
-                        .font(Typography.micro)
+                    Text((language ?? "代码").uppercased())
+                        .font(Typography.micro.weight(.semibold))
                         .foregroundStyle(Theme.textSecondary)
                     Spacer()
                     Button {
@@ -111,34 +133,211 @@ struct MarkdownText: View {
                     .foregroundStyle(Theme.textSecondary)
                     .accessibilityLabel("复制代码")
                 }
-                .padding(.horizontal, Theme.spacingM)
+                .padding(.horizontal, Theme.spacingL)
+                .background(Theme.overlaySubtle)
+                Divider()
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(code)
                         .font(.system(.footnote, design: .monospaced))
-                        .lineSpacing(2)
+                        .lineSpacing(3)
+                        .foregroundStyle(Theme.textPrimary)
                         .textSelection(.enabled)
-                        .padding(.horizontal, Theme.spacingM)
-                        .padding(.bottom, Theme.spacingM)
+                        .padding(.horizontal, Theme.spacingL)
+                        .padding(.vertical, Theme.spacingM)
                 }
+                .horizontalScrollRegion()
+                .edgeFadeMask()
             }
-            .themeCard(radius: Theme.radiusCard)
+            .background(
+                Theme.surface,
+                in: RoundedRectangle(
+                    cornerRadius: Theme.radiusCard, style: .continuous))
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: Theme.radiusCard, style: .continuous)
+                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+            }
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius: Theme.radiusCard, style: .continuous))
+            .cardShadow()
+        case .image(let alt, let url):
+            markdownImage(alt: alt, url: url)
         case .rule:
-            Divider()
-                .padding(.vertical, Theme.spacingXS)
+            HStack(spacing: Theme.spacingM) {
+                Rectangle().fill(Theme.borderSubtle).frame(height: 1)
+                Circle().fill(Theme.borderStrong).frame(width: 4, height: 4)
+                Rectangle().fill(Theme.borderSubtle).frame(height: 1)
+            }
+            .padding(.vertical, Theme.spacingS)
         }
     }
 
-    private func tableRow(_ cells: [String], isHeader: Bool) -> some View {
-        HStack(alignment: .top, spacing: Theme.spacingM) {
-            ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                Text(Self.attributed(cell))
-                    .font(isHeader ? Typography.caption.bold() : Typography.caption)
-                    .textSelection(.enabled)
-                    .frame(minWidth: 64, alignment: .leading)
+    @ViewBuilder
+    private func listMarker(
+        _ item: ListItem, index: Int, ordered: Bool
+    ) -> some View {
+        if let checked = item.checked {
+            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                .font(Typography.secondary)
+                .foregroundStyle(checked ? Theme.accent : Theme.textTertiary)
+                .frame(minWidth: 22, alignment: .trailing)
+        } else if ordered {
+            Text("\(index + 1).")
+                .font(Typography.body.monospacedDigit())
+                .foregroundStyle(Theme.accent)
+                .frame(minWidth: 22, alignment: .trailing)
+        } else {
+            Text(item.level == 0 ? "•" : "◦")
+                .font(Typography.body)
+                .foregroundStyle(Theme.accent)
+                .frame(minWidth: 22, alignment: .trailing)
+        }
+    }
+
+    // MARK: - Table
+
+    private func tableView(
+        header: [String], rows: [[String]],
+        alignments: [TableAlignment]
+    ) -> some View {
+        let widths = Self.columnWidths(header: header, rows: rows)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                tableRow(
+                    header, widths: widths, alignments: alignments,
+                    isHeader: true, zebra: false)
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    Divider()
+                    tableRow(
+                        row, widths: widths, alignments: alignments,
+                        isHeader: false, zebra: index % 2 == 1)
+                }
             }
         }
-        .padding(.horizontal, Theme.spacingM)
-        .padding(.vertical, Theme.spacingXS)
+        .horizontalScrollRegion()
+        .edgeFadeMask()
+        .background(
+            Theme.surface,
+            in: RoundedRectangle(
+                cornerRadius: Theme.radiusCard, style: .continuous))
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: Theme.radiusCard, style: .continuous)
+                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
+        }
+        .clipShape(
+            RoundedRectangle(
+                cornerRadius: Theme.radiusCard, style: .continuous))
+        .cardShadow()
+    }
+
+    private func tableRow(
+        _ cells: [String], widths: [CGFloat],
+        alignments: [TableAlignment], isHeader: Bool, zebra: Bool
+    ) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
+                let alignment = index < alignments.count
+                    ? alignments[index] : .leading
+                Text(Self.attributed(cell))
+                    .font(
+                        isHeader
+                            ? Typography.secondary.weight(.semibold)
+                            : Typography.secondary)
+                    .monospacedDigit()
+                    .lineSpacing(2)
+                    .foregroundStyle(
+                        isHeader ? Theme.textPrimary : Theme.textSecondary)
+                    .textSelection(.enabled)
+                    .multilineTextAlignment(Self.textAlignment(alignment))
+                    .frame(
+                        width: index < widths.count ? widths[index] : 96,
+                        alignment: Self.frameAlignment(alignment))
+                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.vertical, Theme.spacingM)
+            }
+        }
+        .background(
+            isHeader
+                ? Theme.accentSoft
+                : (zebra ? Theme.overlaySubtle : Color.clear))
+    }
+
+    nonisolated static func textAlignment(
+        _ alignment: TableAlignment
+    ) -> TextAlignment {
+        switch alignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    nonisolated static func frameAlignment(
+        _ alignment: TableAlignment
+    ) -> Alignment {
+        switch alignment {
+        case .leading: return .topLeading
+        case .center: return .top
+        case .trailing: return .topTrailing
+        }
+    }
+
+    /// Column widths from the longest cell per column, clamped so a
+    /// long prose cell wraps instead of stretching the table forever
+    /// and short numeric columns stay compact.
+    nonisolated static func columnWidths(
+        header: [String], rows: [[String]]
+    ) -> [CGFloat] {
+        let columns = max(header.count, rows.map(\.count).max() ?? 0)
+        return (0..<columns).map { column in
+            let longest = ([header] + rows)
+                .compactMap { column < $0.count ? $0[column].count : nil }
+                .max() ?? 0
+            let estimated = CGFloat(longest) * 8.0 + 8.0
+            return min(220.0, max(72.0, estimated))
+        }
+    }
+
+    /// Numeric-looking cell (digits, separators, %, currency, sign)
+    /// used to right-align data columns the author left unaligned.
+    nonisolated static func isNumericCell(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return false }
+        let allowed = CharacterSet(
+            charactersIn: "0123456789.,%+-¥$€£/xX倍万亿")
+        return trimmed.unicodeScalars.allSatisfy { allowed.contains($0) }
+            && trimmed.contains(where: { $0.isNumber })
+    }
+
+    @ViewBuilder
+    private func markdownImage(alt: String, url: String) -> some View {
+        if let imageURL = URL(string: url) {
+            AsyncImage(url: imageURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 320)
+                        .clipShape(
+                            RoundedRectangle(
+                                cornerRadius: Theme.radiusCard,
+                                style: .continuous))
+                case .failure:
+                    Label(alt.isEmpty ? "图片加载失败" : alt,
+                          systemImage: "photo")
+                        .font(Typography.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                default:
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(alt)
+        }
     }
 
     // MARK: - Parsing (pure, unit-tested)
@@ -146,7 +345,7 @@ struct MarkdownText: View {
     nonisolated static func blocks(of text: String) -> [Block] {
         var result: [Block] = []
         var paragraph: [String] = []
-        var listItems: [String] = []
+        var listItems: [ListItem] = []
         var listOrdered = false
         var quoteLines: [String] = []
         var codeLines: [String] = []
@@ -224,6 +423,7 @@ struct MarkdownText: View {
                isTableSeparator(lines[index + 1]) {
                 flushAll()
                 let header = tableCells(trimmed)
+                let declared = tableAlignments(lines[index + 1])
                 var rows: [[String]] = []
                 index += 2
                 while index < lines.count {
@@ -233,7 +433,17 @@ struct MarkdownText: View {
                     rows.append(tableCells(rowLine))
                     index += 1
                 }
-                result.append(.table(header: header, rows: rows))
+                result.append(.table(
+                    header: header, rows: rows,
+                    alignments: resolvedAlignments(
+                        declared: declared, header: header, rows: rows)))
+                continue
+            }
+
+            if let image = imageParts(trimmed) {
+                flushAll()
+                result.append(.image(alt: image.alt, url: image.url))
+                index += 1
                 continue
             }
 
@@ -262,14 +472,14 @@ struct MarkdownText: View {
                 continue
             }
 
-            if let item = listItem(trimmed) {
+            if let item = listItem(line) {
                 flushParagraph()
                 flushQuote()
                 if !listItems.isEmpty && listOrdered != item.ordered {
                     flushList()
                 }
                 listOrdered = item.ordered
-                listItems.append(item.text)
+                listItems.append(item.item)
                 index += 1
                 continue
             }
@@ -321,12 +531,26 @@ struct MarkdownText: View {
     }
 
     nonisolated private static func listItem(
-        _ line: String
-    ) -> (text: String, ordered: Bool)? {
+        _ rawLine: String
+    ) -> (item: ListItem, ordered: Bool)? {
+        let indent = rawLine.prefix(while: { $0 == " " }).count
+        let level = min(3, indent / 2)
+        let line = rawLine.trimmingCharacters(in: .whitespaces)
         for marker in ["- ", "* ", "+ "] where line.hasPrefix(marker) {
-            let text = String(line.dropFirst(marker.count))
+            var text = String(line.dropFirst(marker.count))
                 .trimmingCharacters(in: .whitespaces)
-            return text.isEmpty ? nil : (text, false)
+            var checked: Bool?
+            if text.hasPrefix("[ ] ") {
+                checked = false
+                text = String(text.dropFirst(4))
+            } else if text.hasPrefix("[x] ") || text.hasPrefix("[X] ") {
+                checked = true
+                text = String(text.dropFirst(4))
+            }
+            text = text.trimmingCharacters(in: .whitespaces)
+            return text.isEmpty
+                ? nil
+                : (ListItem(text: text, level: level, checked: checked), false)
         }
         // Ordered: digits, then ". " or ") ".
         var digits = ""
@@ -342,10 +566,60 @@ struct MarkdownText: View {
             if rest.hasPrefix(". ") || rest.hasPrefix(") ") {
                 let text = String(rest.dropFirst(2))
                     .trimmingCharacters(in: .whitespaces)
-                return text.isEmpty ? nil : (text, true)
+                return text.isEmpty
+                    ? nil
+                    : (ListItem(text: text, level: level), true)
             }
         }
         return nil
+    }
+
+    nonisolated private static func imageParts(
+        _ line: String
+    ) -> (alt: String, url: String)? {
+        guard line.hasPrefix("!["), line.hasSuffix(")"),
+              let closeBracket = line.firstIndex(of: "]"),
+              line.index(after: closeBracket) < line.endIndex,
+              line[line.index(after: closeBracket)] == "("
+        else { return nil }
+        let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<closeBracket])
+        let urlStart = line.index(closeBracket, offsetBy: 2)
+        let url = String(line[urlStart..<line.index(before: line.endIndex)])
+            .trimmingCharacters(in: .whitespaces)
+        guard url.hasPrefix("http://") || url.hasPrefix("https://")
+        else { return nil }
+        return (alt, url)
+    }
+
+    nonisolated private static func tableAlignments(
+        _ separatorLine: String
+    ) -> [TableAlignment] {
+        tableCells(separatorLine).map { cell in
+            let hasLeading = cell.hasPrefix(":")
+            let hasTrailing = cell.hasSuffix(":")
+            if hasLeading && hasTrailing { return .center }
+            if hasTrailing { return .trailing }
+            return .leading
+        }
+    }
+
+    /// Declared alignment wins; an undeclared column whose data cells
+    /// are all numeric right-aligns like a spreadsheet.
+    nonisolated static func resolvedAlignments(
+        declared: [TableAlignment], header: [String], rows: [[String]]
+    ) -> [TableAlignment] {
+        (0..<header.count).map { column in
+            let declaredAlignment = column < declared.count
+                ? declared[column] : .leading
+            if declaredAlignment != .leading { return declaredAlignment }
+            let cells = rows.compactMap {
+                column < $0.count ? $0[column] : nil
+            }.filter { !$0.isEmpty }
+            if !cells.isEmpty, cells.allSatisfy(isNumericCell) {
+                return .trailing
+            }
+            return .leading
+        }
     }
 
     nonisolated private static func isTableSeparator(_ line: String) -> Bool {
@@ -383,20 +657,45 @@ struct MarkdownText: View {
         switch block {
         case .heading(_, let text): return text
         case .paragraph(let text): return text
-        case .list(let items, _): return items.joined(separator: "\n")
+        case .list(let items, _):
+            return items.map(\.text).joined(separator: "\n")
         case .quote(let text): return text
-        case .table(let header, let rows):
+        case .table(let header, let rows, _):
             return ([header] + rows).map { $0.joined(separator: " | ") }
                 .joined(separator: "\n")
         case .code(_, let code): return code
+        case .image(let alt, _): return alt
         case .rule: return ""
         }
     }
 
     /// 全部内联 Markdown 的唯一漏斗：命中 MarkdownParseCache 免重复解析。
     nonisolated static func attributed(_ markdown: String) -> AttributedString {
-        MarkdownParseCache.attributed(
-            markdown, parse: MarkdownText.attributedUncached)
+        styled(MarkdownParseCache.attributed(
+            markdown, parse: MarkdownText.attributedUncached))
+    }
+
+    /// Link + inline-code styling applied after the parse cache, so
+    /// dynamic colours resolve per render and never bake into the
+    /// cached value across light/dark switches.
+    nonisolated static func styled(
+        _ source: AttributedString
+    ) -> AttributedString {
+        var result = source
+        for run in source.runs {
+            if run.link != nil {
+                result[run.range].foregroundColor = Theme.accent
+                result[run.range].underlineStyle = .single
+            }
+            if let intent = run.inlinePresentationIntent,
+               intent.contains(.code) {
+                result[run.range].backgroundColor = Theme.overlayPressed
+                result[run.range].foregroundColor = Theme.textPrimary
+                result[run.range].font = .system(
+                    .footnote, design: .monospaced)
+            }
+        }
+        return result
     }
 
     /// 未缓存实现（缓存未命中时的 parse 回调）。
@@ -483,5 +782,45 @@ enum MarkdownParseCache {
         lock.lock()
         defer { lock.unlock() }
         return (hitCount, missCount)
+    }
+}
+
+
+/// Frames (global coordinates) of horizontally scrolling content —
+/// Markdown tables and code blocks. ChatView reads these to keep a
+/// left swipe that starts inside such content scrolling the content
+/// instead of opening the thread drawer.
+struct HorizontalScrollRegionsKey: PreferenceKey {
+    static var defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+extension View {
+    /// Report this view's global frame as a horizontal-scroll region.
+    func horizontalScrollRegion() -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: HorizontalScrollRegionsKey.self,
+                    value: [proxy.frame(in: .global)])
+            }
+        }
+    }
+
+    /// Soft fade on both horizontal edges: the affordance that the
+    /// content scrolls sideways, replacing the hidden indicator.
+    func edgeFadeMask() -> some View {
+        mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.04),
+                    .init(color: .black, location: 0.96),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .leading, endPoint: .trailing)
+        }
     }
 }
