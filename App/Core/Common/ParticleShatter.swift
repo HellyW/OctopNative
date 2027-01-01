@@ -114,14 +114,14 @@ private struct ParticleField: View {
                     .foregroundStyle(burst.tint.opacity(0.7))
                     .position(
                         x: burst.frame.midX
-                            + (unit(index * 3 + 1) * 2 - 1) * 90 * progress,
+                            + (unit(index * 3 + 1) * 2 - 1) * 90 * CGFloat(progress),
                         y: burst.frame.midY
-                            + (unit(index * 3 + 2) * 2 - 1) * 70 * progress
-                            - 40 * progress
+                            + (unit(index * 3 + 2) * 2 - 1) * 70 * CGFloat(progress)
+                            - 40 * CGFloat(progress)
                     )
                     .opacity(1 - progress)
                     .rotationEffect(
-                        .degrees((unit(index * 3 + 3) * 2 - 1) * 40 * progress)
+                        .degrees(Double(unit(index * 3 + 3) * 2 - 1) * 40 * progress)
                     )
             }
             ForEach(0..<10, id: \.self) { index in
@@ -133,10 +133,10 @@ private struct ParticleField: View {
                     )
                     .position(
                         x: burst.frame.midX
-                            + (unit(index * 7 + 1) * 2 - 1) * 130 * progress,
+                            + (unit(index * 7 + 1) * 2 - 1) * 130 * CGFloat(progress),
                         y: burst.frame.midY
-                            + (unit(index * 7 + 2) * 2 - 1) * 100 * progress
-                            - 60 * progress
+                            + (unit(index * 7 + 2) * 2 - 1) * 100 * CGFloat(progress)
+                            - 60 * CGFloat(progress)
                     )
                     .opacity((1 - progress) * 0.9)
             }

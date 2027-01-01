@@ -48,7 +48,7 @@ struct ThreadDrawerRow: View {
             in: RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous)
         )
         .contentShape(Rectangle())
-        .animation(.none, value: isCurrent)
+        .animation(nil as Animation?, value: isCurrent)
     }
 }
 
@@ -108,9 +108,9 @@ struct ThreadDrawer: View {
         .floatingShadow()
         .offset(x: isPresented ? effectiveOffset : 340)
         .animation(
-            dragOffset == 0
+            (dragOffset == 0
                 ? Theme.standard(reduceMotion: reduceMotion).speed(1.15)
-                : nil,
+                : nil) as Animation?,
             value: isPresented
         )
         .animation(
