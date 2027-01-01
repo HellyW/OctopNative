@@ -19,41 +19,78 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    HStack(spacing: Theme.spacingL) {
-                        AvatarView(
-                            name: session.user?.displayTitle ?? "?",
-                            id: session.user?.id,
-                            imageURL: session.user?.avatarURL.flatMap {
-                                session.api?.absoluteURL(
-                                    serverRelativePath: $0)
-                            },
-                            size: 64
-                        )
-                        VStack(alignment: .leading, spacing: Theme.spacingXS) {
+                    VStack(spacing: Theme.spacingL) {
+                        // Header: large centered avatar + name + id
+                        VStack(spacing: Theme.spacingS) {
+                            AvatarView(
+                                name: session.user?.displayTitle ?? "?",
+                                id: session.user?.id,
+                                imageURL: session.user?.avatarURL.flatMap {
+                                    session.api?.absoluteURL(
+                                        serverRelativePath: $0)
+                                },
+                                size: 88
+                            )
                             Text(session.user?.displayTitle ?? "未登录")
-                                .font(Typography.heading)
+                                .font(Typography.title)
                                 .foregroundStyle(Theme.textPrimary)
                                 .lineLimit(1)
                             if let user = session.user {
-                                Text(user.username + (user.role.map { " · \($0)" } ?? ""))
-                                    .font(Typography.secondary)
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .lineLimit(1)
+                                HStack(spacing: Theme.spacingXS) {
+                                    Text("ID: \(user.username)")
+                                        .font(Typography.caption)
+                                        .foregroundStyle(Theme.textTertiary)
+                                    Button {
+                                        UIPasteboard.general.string = user.username
+                                        Haptics.light()
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                            .font(Typography.symbol(Typography.micro))
+                                            .foregroundStyle(Theme.textTertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             } else {
                                 Text("点击登录")
-                                    .font(Typography.secondary)
+                                    .font(Typography.caption)
                                     .foregroundStyle(Theme.textTertiary)
                             }
-                            ChannelSummaryLine(
-                                monitor: session.channelMonitor,
-                                kind: session.currentChannel,
-                                address: session.baseURL?.absoluteString ?? "—")
-                                .lineLimit(2)
                         }
-                        Spacer(minLength: Theme.spacingS)
+                        .frame(maxWidth: .infinity)
+
+                        // Quick entries: 3 columns
+                        HStack(spacing: 0) {
+                            NavigationLink {
+                                KnowledgeListView()
+                            } label: {
+                                quickEntry(icon: "books.vertical", title: "知识库")
+                            }
+                            .buttonStyle(.plain)
+                            NavigationLink {
+                                CronListView(initialAgentId: nil)
+                            } label: {
+                                quickEntry(icon: "clock.badge", title: "定时任务")
+                            }
+                            .buttonStyle(.plain)
+                            NavigationLink {
+                                UsageView()
+                            } label: {
+                                quickEntry(icon: "chart.bar", title: "用量")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        // Channel status line
+                        ChannelSummaryLine(
+                            monitor: session.channelMonitor,
+                            kind: session.currentChannel,
+                            address: session.baseURL?.absoluteString ?? "—")
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity)
                     }
                     .padding(Theme.spacingL)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .themeRaisedCard()
                 }
                 .listRowBackground(Color.clear)
@@ -266,6 +303,23 @@ struct SettingsView: View {
                     .opacity(state.isGreyed ? 0.75 : 1.0)
             }
         }
+    }
+
+    /// Small icon + title tile for the profile quick entries (XHS style:
+    /// symbol on top, text below, all secondary tone).
+    private func quickEntry(icon: String, title: String) -> some View {
+        VStack(spacing: Theme.spacingXS) {
+            Image(systemName: icon)
+                .font(Typography.symbol(Typography.secondary))
+                .foregroundStyle(Theme.accent)
+                .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
+            Text(title)
+                .font(Typography.secondary)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: Theme.minTouchTarget)
+        .contentShape(Rectangle())
     }
 
     private func copyServerAddress() {
