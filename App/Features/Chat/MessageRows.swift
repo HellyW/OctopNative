@@ -46,6 +46,16 @@ struct MessageRow: View {
                 assistantBody
             }
         }
+        .background {
+            // A queued bubble owns its leftward swipe-to-delete: report
+            // the row (at row level, so the swipe offset — a render
+            // transform — cannot move the reported resting frame) as
+            // left-claim-only drag territory. The page drawer never
+            // opens from here; a rightward swipe still pops back.
+            if message.isQueued {
+                Color.clear.horizontalDragRegion(claimsRightward: false)
+            }
+        }
         .contextMenu {
             if !message.text.isEmpty {
                 Button {
@@ -447,11 +457,7 @@ struct PullIndicator: View {
         }
         .padding(.horizontal, Theme.spacingM)
         .padding(.vertical, Theme.spacingS)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
-        }
-        .cardShadow()
+        .glassChrome(floating: true, in: Capsule())
     }
 }
 

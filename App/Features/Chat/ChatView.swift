@@ -66,14 +66,20 @@ private struct ChatContentView: View {
     /// shatter burst.
     @State private var pendingFrames: [String: CGRect] = [:]
     /// One shared simultaneous drag analysis: left swipe opens the
-    /// drawer, pull-down dismisses the keyboard, pull-up at the
-    /// bottom arms the two-stage refresh.
+    /// drawer, right swipe goes back, pull-down dismisses the
+    /// keyboard, pull-up at the bottom arms the two-stage refresh.
     @State private var dragBegan = false
     @State private var dragStart = CGPoint.zero
-    /// Global frames of horizontally scrolling Markdown content
-    /// (tables / code blocks). A left swipe starting inside one
-    /// scrolls that content and must not open the drawer.
-    @State private var horizontalScrollRegions: [CGRect] = []
+    /// The content-owned drag territory the drag STARTED inside,
+    /// snapshotted at drag start: regions shift and even vanish
+    /// mid-drag (swipe-deleting a queued row removes its region), so
+    /// the end checks read this instead of the live list.
+    @State private var dragStartOwner: HorizontalDragRegion?
+    /// Global frames of content that owns horizontal drags — Markdown
+    /// tables / code blocks (both directions) and queued bubbles
+    /// (leftward only). A swipe starting inside one belongs to that
+    /// content, never to the page gestures.
+    @State private var horizontalDragRegions: [HorizontalDragRegion] = []
     @FocusState private var composerFocused: Bool
 
     @State private var agent: AgentSummary
@@ -212,6 +218,12 @@ private struct ChatContentView: View {
             if let message {
                 viewModel.errorMessage = message
                 dictation.errorMessage = nil
+            }
+        }
+        .onChange(of: ttsPlayer.errorMessage) { _, message in
+            if let message {
+                viewModel.errorMessage = message
+                ttsPlayer.errorMessage = nil
             }
         }
         .photosPicker(
@@ -546,8 +558,8 @@ private struct ChatContentView: View {
             }
             .scrollDismissesKeyboard(.immediately)
             .simultaneousGesture(pageDrag)
-            .onPreferenceChange(HorizontalScrollRegionsKey.self) { regions in
-                horizontalScrollRegions = regions
+            .onPreferenceChange(HorizontalDragRegionsKey.self) { regions in
+                horizontalDragRegions = regions
             }
             .overlay(alignment: .bottom) {
                 if pullPhase != .idle || pullNotice != nil {
@@ -584,12 +596,10 @@ private struct ChatContentView: View {
                         .font(Typography.caption.bold())
                         .padding(.horizontal, Theme.spacingM)
                         .frame(minHeight: Theme.minTouchTarget)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay {
-                            Capsule().strokeBorder(
-                                Theme.borderStrong, lineWidth: 1)
-                        }
-                        .cardShadow()
+                        // Floats over the scrolling list — the one
+                        // place real glass blur shows content moving
+                        // behind it.
+                        .glassChrome(floating: true, in: Capsule())
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.pressable)
@@ -729,17 +739,20 @@ private struct ChatContentView: View {
         }
     }
 
-    // MARK: - Gestures (drawer / pull refresh)
+    // MARK: - Gestures (drawer / back / pull refresh)
 
-    /// One simultaneous drag gesture shared by three behaviours:
-    /// left swipe opens the thread drawer, pull-down dismisses the
-    /// keyboard, and a two-stage pull-up at the bottom syncs history.
+    /// One simultaneous drag gesture shared by four behaviours:
+    /// left swipe opens the thread drawer, right swipe goes back,
+    /// pull-down dismisses the keyboard, and a two-stage pull-up at
+    /// the bottom syncs history.
     private var pageDrag: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 if !dragBegan {
                     dragBegan = true
                     dragStart = value.startLocation
+                    dragStartOwner = horizontalDragRegions.first(
+                        where: { $0.frame.contains(value.startLocation) })
                 }
                 guard !isDrawerOpen else { return }
                 // Two-stage pull refresh: vertical pull up near the
@@ -758,19 +771,32 @@ private struct ChatContentView: View {
                 guard !isDrawerOpen else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
+                // Right swipe anywhere goes back to the conversation
+                // list — the hidden system bar took its edge pop with
+                // it, so the page provides the gesture itself. Content
+                // that scrolls horizontally keeps its drag; queued
+                // bubbles claim only leftward, so swiping them right
+                // still navigates.
+                if dx > ChatGestures.backOpenX,
+                   abs(dx) > abs(dy) * ChatGestures.drawerDominance,
+                   dragStartOwner?.claimsRightward != true {
+                    Haptics.selection()
+                    dismiss()
+                    return
+                }
                 // Left swipe opens the drawer; keep clear of the
                 // system edge-pop zone on the leading edge.
                 // Direction lock + region yield: a horizontal drag
-                // that began inside a table / code block belongs to
-                // that content's own scrolling — even at its end it
-                // never opens the drawer (predictable over clever);
-                // the drawer opens from anywhere else, or via the
-                // header menu.
+                // that began inside content that owns horizontal
+                // drags (table / code block scrolling, a queued
+                // bubble's own swipe) belongs to that content — even
+                // at its end it never opens the drawer (predictable
+                // over clever); the drawer opens from anywhere else,
+                // or via the header menu.
                 if dx < -ChatGestures.drawerOpenX,
                    abs(dx) > abs(dy) * ChatGestures.drawerDominance,
                    dragStart.x > ChatGestures.edgeGuardX,
-                   !horizontalScrollRegions.contains(
-                       where: { $0.contains(dragStart) }) {
+                   dragStartOwner == nil {
                     Haptics.selection()
                     openDrawer()
                     return
@@ -797,6 +823,7 @@ private struct ChatContentView: View {
 
     private func resetDrag() {
         dragBegan = false
+        dragStartOwner = nil
         pullProgress = 0
         if pullPhase != .refreshing { pullPhase = .idle }
     }
@@ -918,13 +945,15 @@ private struct ChatContentView: View {
             .foregroundStyle(primary ? Theme.textInverse : Theme.textSecondary)
             .padding(.horizontal, Theme.spacingM)
             .padding(.vertical, Theme.spacingS)
-            .background(primary ? Theme.accent : Theme.overlaySubtle, in: Capsule())
-            .overlay {
-                if !primary {
-                    Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
+            .frame(minHeight: 32)
+            // Primary chip keeps its accent fill (colour = action);
+            // the rest read as small glass capsules over the page.
+            .glassChrome(enabled: !primary, in: Capsule())
+            .background {
+                if primary {
+                    Capsule().fill(Theme.accent)
                 }
             }
-            .frame(minHeight: 32)
             .contentShape(Capsule())
     }
 
@@ -1009,7 +1038,9 @@ private struct ChatContentView: View {
             .accessibilityLabel("移除附件 \(pending.filename)")
         }
         .padding(.leading, Theme.spacingS)
-        .themeCard(radius: Theme.radiusField)
+        .glassChrome(
+            in: RoundedRectangle(
+                cornerRadius: Theme.radiusField, style: .continuous))
         .background {
             // Global frame for the remove shatter burst.
             GeometryReader { proxy in
@@ -1137,21 +1168,15 @@ private struct ChatContentView: View {
                 sendButton
             }
             // The floating pill: plus, field, mic, stop and send all
-            // live inside one WeChat-style capsule with a hairline and
-            // a soft lift.
+            // live inside one WeChat-style capsule — Liquid Glass on
+            // iOS 26, material + hairline below it.
             .padding(.horizontal, Theme.spacingS)
             .padding(.vertical, Theme.spacingXS)
-            .background(
-                Theme.fill,
+            .glassChrome(
+                floating: true,
                 in: RoundedRectangle(
                     cornerRadius: Theme.radiusBubble, style: .continuous)
             )
-            .overlay {
-                RoundedRectangle(
-                    cornerRadius: Theme.radiusBubble, style: .continuous)
-                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
-            }
-            .cardShadow()
             composerHint
         }
         .padding(.horizontal, Theme.spacingL)
@@ -1499,6 +1524,9 @@ private enum PullRefreshPhase: Equatable {
 private enum ChatGestures {
     /// Horizontal travel that opens the thread drawer.
     static let drawerOpenX: CGFloat = 56
+    /// Horizontal travel (to the right) that pops back to the list.
+    /// Same threshold as the drawer: one muscle memory, mirrored.
+    static let backOpenX: CGFloat = 56
     /// The drag must be this much more horizontal than vertical.
     static let drawerDominance: CGFloat = 1.3
     /// Skip drags starting in the system edge-pop zone.

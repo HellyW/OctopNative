@@ -86,6 +86,12 @@ enum DictationLogic {
 final class SpeechDictation: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var isTranscribing = false
+    /// A start is warming up: route fetch, permission prompts,
+    /// engine spin-up. `installTap` raises an ObjC exception Swift
+    /// cannot catch when a second start double-installs the input
+    /// tap, so warm-up must be serialized — every entry point sets
+    /// this flag synchronously before spawning the start task.
+    @Published private(set) var isWarming = false
     @Published private(set) var transcript = ""
     /// Live status line: listening / cloud transcribing / silence
     /// auto-end / fallback notice. Nil when idle.
@@ -95,7 +101,7 @@ final class SpeechDictation: ObservableObject {
     @Published private(set) var elapsed: TimeInterval = 0
     @Published var errorMessage: String?
 
-    var isBusy: Bool { isRecording || isTranscribing }
+    var isBusy: Bool { isRecording || isTranscribing || isWarming }
 
     private let recognizer = SFSpeechRecognizer(
         locale: Locale(identifier: "zh-CN")
@@ -129,18 +135,30 @@ final class SpeechDictation: ObservableObject {
     func toggle(api: APIClient?, hotwords: [String]) {
         if isRecording {
             stop()
-        } else if !isTranscribing {
-            Task { await start(api: api, hotwords: hotwords) }
+        } else if !isTranscribing, !isWarming {
+            // A plain tap is not a hold: clear any stale hold flag so
+            // the release checkpoints inside start() never abort it.
+            holdRequested = false
+            isWarming = true
+            Task {
+                await start(api: api, hotwords: hotwords)
+                isWarming = false
+            }
         }
     }
 
     /// Hold-to-talk entry (WeChat): dictation runs while the finger
     /// is down; `endHold()` on release finishes and transcribes.
+    /// `isWarming` is set synchronously — the gesture action can fire
+    /// again before an unstructured Task takes its first hop, and a
+    /// second concurrent start would crash the tap install.
     func beginHold(api: APIClient?, hotwords: [String]) {
         guard !isBusy else { return }
         holdRequested = true
+        isWarming = true
         Task {
             await start(api: api, hotwords: hotwords)
+            isWarming = false
             // start() bailed (denied / disabled / failed): clear the
             // hold so the later release is a no-op.
             if !isRecording { holdRequested = false }
@@ -156,7 +174,10 @@ final class SpeechDictation: ObservableObject {
     }
 
     func start(api: APIClient?, hotwords: [String]) async {
-        guard !isBusy else { return }
+        // Serialization lives at the entry points (toggle / beginHold
+        // set isWarming synchronously); isWarming is deliberately not
+        // checked here so the owner's own start is never refused.
+        guard !isRecording, !isTranscribing else { return }
         errorMessage = nil
         statusText = nil
         transcript = ""
@@ -206,7 +227,7 @@ final class SpeechDictation: ObservableObject {
         if route == .cloud, api != nil {
             await startCloud(api: api)
         } else {
-            await startOnDevice()
+            await startOnDevice(isHold: isHold)
         }
     }
 
@@ -278,7 +299,7 @@ final class SpeechDictation: ObservableObject {
 
     // MARK: - On-device (segmented)
 
-    private func startOnDevice() async {
+    private func startOnDevice(isHold: Bool) async {
         let speechStatus = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status)
@@ -292,10 +313,20 @@ final class SpeechDictation: ObservableObject {
             errorMessage = "当前设备语音识别不可用，请检查网络或稍后再试。"
             return
         }
+        // Released while the speech-permission prompt was up: the
+        // finger is gone, nothing to record to.
+        if isHold, !holdRequested { return }
         guard activateSession() else { return }
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
+        // A 0 Hz format means no input route; installing a tap with
+        // it raises an ObjC exception Swift cannot catch — the one
+        // crash this whole flow cannot recover from. Bail instead.
+        guard format.sampleRate > 0 else {
+            errorMessage = "无法访问麦克风，请检查设备后重试。"
+            return
+        }
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) {
             [weak self] buffer, _ in
             Task { @MainActor in
@@ -605,6 +636,10 @@ final class SpeechDictation: ObservableObject {
 final class TTSPlayer: ObservableObject {
     @Published private(set) var isSpeaking = false
     @Published private(set) var speakingMessageId: String?
+    /// Read-aloud failures surface here instead of a silent stop;
+    /// the chat page forwards them to its error alert, same as
+    /// dictation.
+    @Published var errorMessage: String?
 
     private var player: AVAudioPlayer?
     private var playTask: Task<Void, Never>?
@@ -637,6 +672,8 @@ final class TTSPlayer: ObservableObject {
                     if tts == "browser" {
                         provider = "edge"
                     } else if tts.isEmpty || tts == "none" || tts == "disabled" {
+                        self.errorMessage =
+                            "服务器未启用语音朗读（TTS 已关闭），可在语音设置中开启。"
                         self.stop()
                         return
                     }
@@ -648,7 +685,13 @@ final class TTSPlayer: ObservableObject {
                     method: "POST", path: "/api/voice/tts",
                     bodyData: bodyData, timeout: 120
                 )
-                guard !Task.isCancelled, !audio.isEmpty else {
+                guard !Task.isCancelled else {
+                    self.stop()
+                    return
+                }
+                guard !audio.isEmpty else {
+                    self.errorMessage =
+                        "语音朗读失败，服务器未返回音频，请稍后再试。"
                     self.stop()
                     return
                 }
@@ -668,6 +711,12 @@ final class TTSPlayer: ObservableObject {
                     self.stop()
                 }
             } catch {
+                // Route fetch aside, every failure here reached the
+                // user's tap: name the cause instead of a silent stop.
+                if !Task.isCancelled {
+                    self.errorMessage =
+                        "语音朗读失败：\(error.localizedDescription)"
+                }
                 self.stop()
             }
         }

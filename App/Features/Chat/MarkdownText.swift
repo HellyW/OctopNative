@@ -145,7 +145,7 @@ struct MarkdownText: View {
                         .padding(.horizontal, Theme.spacingL)
                         .padding(.vertical, Theme.spacingM)
                 }
-                .horizontalScrollRegion()
+                .horizontalDragRegion()
                 .edgeFadeMask()
             }
             .background(
@@ -215,7 +215,7 @@ struct MarkdownText: View {
                 }
             }
         }
-        .horizontalScrollRegion()
+        .horizontalDragRegion()
         .edgeFadeMask()
         .background(
             Theme.surface,
@@ -786,25 +786,42 @@ enum MarkdownParseCache {
 }
 
 
-/// Frames (global coordinates) of horizontally scrolling content —
-/// Markdown tables and code blocks. ChatView reads these to keep a
-/// left swipe that starts inside such content scrolling the content
-/// instead of opening the thread drawer.
-struct HorizontalScrollRegionsKey: PreferenceKey {
-    static var defaultValue: [CGRect] = []
-    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+/// One territory of content that owns horizontal drags: Markdown
+/// tables and code blocks scroll in both directions; a queued bubble
+/// owns only its leftward swipe-to-delete.
+struct HorizontalDragRegion: Equatable, Sendable {
+    var frame: CGRect
+    /// False for left-swipe-only owners (queued bubbles): a drag to
+    /// the right still pops the page back instead of being eaten.
+    var claimsRightward: Bool
+}
+
+/// Frames (global coordinates) of content that owns horizontal
+/// drags — Markdown tables / code blocks and queued bubbles.
+/// ChatView reads these to keep a horizontal drag that starts
+/// inside such content with the content instead of the page
+/// gestures (thread drawer / back).
+struct HorizontalDragRegionsKey: PreferenceKey {
+    static var defaultValue: [HorizontalDragRegion] = []
+    static func reduce(
+        value: inout [HorizontalDragRegion],
+        nextValue: () -> [HorizontalDragRegion]
+    ) {
         value.append(contentsOf: nextValue())
     }
 }
 
 extension View {
-    /// Report this view's global frame as a horizontal-scroll region.
-    func horizontalScrollRegion() -> some View {
+    /// Report this view's global frame as content-owned horizontal
+    /// drag territory.
+    func horizontalDragRegion(claimsRightward: Bool = true) -> some View {
         background {
             GeometryReader { proxy in
                 Color.clear.preference(
-                    key: HorizontalScrollRegionsKey.self,
-                    value: [proxy.frame(in: .global)])
+                    key: HorizontalDragRegionsKey.self,
+                    value: [HorizontalDragRegion(
+                        frame: proxy.frame(in: .global),
+                        claimsRightward: claimsRightward)])
             }
         }
     }

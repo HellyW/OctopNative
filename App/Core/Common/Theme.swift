@@ -277,10 +277,34 @@ extension View {
         shadow(color: Theme.shadowFloating, radius: 24, x: 0, y: 8)
     }
 
-    /// Hairline ring for circular floating controls over material.
-    func hairlineRing() -> some View {
-        overlay {
-            Circle().strokeBorder(Theme.borderStrong, lineWidth: 1)
+    /// Floating-chrome surface: Liquid Glass on iOS 26; earlier
+    /// systems fall back to the ultraThin material + hairline ring
+    /// the app already uses for floating controls. `floating: true`
+    /// adds the card lift in the fallback branch only — real glass
+    /// carries its own depth, and stacking a shadow on it doubles
+    /// the edge. `enabled: false` passes the view through bare, for
+    /// alternating solid states (e.g. a control's accent-on state
+    /// next to its glass-off state).
+    @ViewBuilder
+    func glassChrome<S: Shape>(
+        enabled: Bool = true,
+        floating: Bool = false,
+        in shape: S
+    ) -> some View {
+        if !enabled {
+            self
+        } else if #available(iOS 26.0, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            let material = background(.ultraThinMaterial, in: shape)
+                .overlay {
+                    shape.strokeBorder(Theme.borderStrong, lineWidth: 1)
+                }
+            if floating {
+                material.cardShadow()
+            } else {
+                material
+            }
         }
     }
 

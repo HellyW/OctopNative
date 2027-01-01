@@ -294,13 +294,9 @@ struct VoiceCallView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(Theme.spacingL)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .fill(.ultraThinMaterial))
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
-        }
+        .glassChrome(
+            in: RoundedRectangle(
+                cornerRadius: Theme.radiusCard, style: .continuous))
         .contentShape(Rectangle())
         // Swipe up to expand, down to collapse (the button above
         // stays for discoverability and VoiceOver).
@@ -414,13 +410,9 @@ struct VoiceCallView: View {
             }
         }
         .padding(Theme.spacingL)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .fill(.ultraThinMaterial))
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
-                .strokeBorder(Theme.borderSubtle, lineWidth: 1)
-        }
+        .glassChrome(
+            in: RoundedRectangle(
+                cornerRadius: Theme.radiusCard, style: .continuous))
         .animation(
             Theme.standard(reduceMotion: reduceMotion), value: task.status)
     }
@@ -521,16 +513,11 @@ struct VoiceCallView: View {
                     .background {
                         if isOn {
                             Circle().fill(Theme.accent)
-                        } else {
-                            // Same glass as the chat header buttons —
-                            // one material vocabulary across the app.
-                            ZStack {
-                                Circle().fill(.ultraThinMaterial)
-                                Circle().strokeBorder(
-                                    Theme.borderStrong, lineWidth: 1)
-                            }
                         }
                     }
+                    // Off-state control: glass disc. The accent state
+                    // above stays solid — colour is the state.
+                    .glassChrome(enabled: !isOn, in: Circle())
                 Text(title)
                     .font(Typography.caption)
                     .foregroundStyle(Theme.textSecondary)
