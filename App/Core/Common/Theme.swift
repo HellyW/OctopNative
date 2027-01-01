@@ -184,7 +184,7 @@ enum Theme {
     static func pulse(reduceMotion: Bool) -> Animation? {
         reduceMotion
             ? nil
-            : .easeInOut(duration: 0.7).repeatForever(autoreversing: true)
+            : .easeInOut(duration: 0.7).repeatForever(autoreverses: true)
     }
 
     /// High-frequency level tracking (waveforms, volume bars).

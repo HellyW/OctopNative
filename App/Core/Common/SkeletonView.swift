@@ -36,8 +36,8 @@ struct SkeletonListRow: View {
                 HStack(spacing: Theme.spacingM) {
                     SkeletonBlock(width: avatarSize, height: avatarSize)
                     VStack(alignment: .leading, spacing: Theme.spacingS) {
-                        SkeletonBlock(height: 14, width: 160)
-                        SkeletonBlock(height: 12, width: 230)
+                        SkeletonBlock(width: 160, height: 14)
+                        SkeletonBlock(width: 230, height: 12)
                     }
                     Spacer(minLength: 0)
                 }

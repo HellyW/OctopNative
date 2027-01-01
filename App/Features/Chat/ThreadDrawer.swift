@@ -235,6 +235,8 @@ struct NewChatHoldRing: View {
     /// 0…1 progress of the hold.
     var progress: Double
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ZStack {
             Circle()
