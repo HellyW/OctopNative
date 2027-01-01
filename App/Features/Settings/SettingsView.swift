@@ -219,23 +219,25 @@ struct SettingsView: View {
                 capabilityTick += 1
             }
             .minimalBackButtonTitle()
-            .confirmationDialog(
-                "退出登录？",
-                isPresented: $showingLogoutConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("退出登录", role: .destructive) {
-                    Haptics.warning()
-                    Task {
-                        isLoggingOut = true
-                        await session.logout()
-                        isLoggingOut = false
-                    }
+        }
+        // Attached to the NavigationStack, not the List: a dialog
+        // anchored deep in list content renders mis-positioned.
+        .confirmationDialog(
+            "退出登录？",
+            isPresented: $showingLogoutConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("退出登录", role: .destructive) {
+                Haptics.warning()
+                Task {
+                    isLoggingOut = true
+                    await session.logout()
+                    isLoggingOut = false
                 }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("服务器地址和用户名会保留，方便下次登录。")
             }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("服务器地址和用户名会保留，方便下次登录。")
         }
     }
 
