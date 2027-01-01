@@ -286,7 +286,7 @@ extension View {
     /// alternating solid states (e.g. a control's accent-on state
     /// next to its glass-off state).
     @ViewBuilder
-    func glassChrome<S: Shape>(
+    func glassChrome<S: InsettableShape>(
         enabled: Bool = true,
         floating: Bool = false,
         in shape: S
