@@ -19,32 +19,38 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(alignment: .leading, spacing: Theme.spacingS) {
-                        HStack(spacing: Theme.spacingM) {
-                            AvatarView(
-                                name: session.user?.displayTitle ?? "?",
-                                id: session.user?.id,
-                                imageURL: session.user?.avatarURL.flatMap {
-                                    session.api?.absoluteURL(
-                                        serverRelativePath: $0)
-                                },
-                                size: Theme.avatarRow
-                            )
-                            VStack(alignment: .leading, spacing: Theme.spacingXS) {
-                                Text(session.user?.displayTitle ?? "未登录")
-                                    .font(Typography.heading)
-                                    .foregroundStyle(Theme.textPrimary)
-                                if let user = session.user {
-                                    Text(user.username + (user.role.map { " · \($0)" } ?? ""))
-                                        .font(Typography.secondary)
-                                        .foregroundStyle(Theme.textSecondary)
-                                }
+                    HStack(spacing: Theme.spacingL) {
+                        AvatarView(
+                            name: session.user?.displayTitle ?? "?",
+                            id: session.user?.id,
+                            imageURL: session.user?.avatarURL.flatMap {
+                                session.api?.absoluteURL(
+                                    serverRelativePath: $0)
+                            },
+                            size: 64
+                        )
+                        VStack(alignment: .leading, spacing: Theme.spacingXS) {
+                            Text(session.user?.displayTitle ?? "未登录")
+                                .font(Typography.heading)
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                            if let user = session.user {
+                                Text(user.username + (user.role.map { " · \($0)" } ?? ""))
+                                    .font(Typography.secondary)
+                                    .foregroundStyle(Theme.textSecondary)
+                                    .lineLimit(1)
+                            } else {
+                                Text("点击登录")
+                                    .font(Typography.secondary)
+                                    .foregroundStyle(Theme.textTertiary)
                             }
+                            ChannelSummaryLine(
+                                monitor: session.channelMonitor,
+                                kind: session.currentChannel,
+                                address: session.baseURL?.absoluteString ?? "—")
+                                .lineLimit(2)
                         }
-                        ChannelSummaryLine(
-                            monitor: session.channelMonitor,
-                            kind: session.currentChannel,
-                            address: session.baseURL?.absoluteString ?? "—")
+                        Spacer(minLength: Theme.spacingS)
                     }
                     .padding(Theme.spacingL)
                     .frame(maxWidth: .infinity, alignment: .leading)
