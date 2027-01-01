@@ -3,7 +3,8 @@ import UIKit
 
 /// Account profile (display name), password change, and preferences
 /// (locale). All through the official auth/preferences endpoints.
-/// The octopus avatar choice is local-only (see OctopusAvatarStore).
+/// Avatar choices (custom photo or octopus) sync to the server;
+/// see AvatarSync for the rule and old-server degradation.
 struct AccountSettingsView: View {
     @EnvironmentObject private var session: AppSession
     @ObservedObject private var avatarStore = OctopusAvatarStore.shared
@@ -27,11 +28,14 @@ struct AccountSettingsView: View {
                         AvatarView(
                             name: session.user?.displayTitle ?? "?",
                             id: session.user?.id,
-                            imageURL: session.user?.avatarURL.flatMap {
-                                session.api?.absoluteURL(
-                                    serverRelativePath: $0)
-                            },
+                            imageURL: avatarSource == .server
+                                ? session.user?.avatarURL.flatMap {
+                                    session.api?.absoluteURL(
+                                        serverRelativePath: $0)
+                                } : nil,
                             octopusID: avatarStore.selectedID,
+                            localImage: avatarSource == .localCustom
+                                ? avatarStore.localCustomImage : nil,
                             size: Theme.minTouchTarget,
                             cornerRadius: Theme.radiusField
                         )
@@ -39,8 +43,10 @@ struct AccountSettingsView: View {
                             Text("头像")
                                 .font(Typography.body)
                                 .foregroundStyle(Theme.textPrimary)
-                            Text(OctopusAvatarCatalog.displayName(
-                                for: avatarStore.selectedID))
+                            Text(avatarStore.choiceIsCustom
+                                ? "自定义照片"
+                                : OctopusAvatarCatalog.displayName(
+                                    for: avatarStore.selectedID))
                                 .font(Typography.caption)
                                 .foregroundStyle(Theme.textTertiary)
                         }
@@ -152,6 +158,11 @@ struct AccountSettingsView: View {
             await loadPreferences()
         }
         .errorAlert($errorMessage)
+    }
+
+    private var avatarSource: AvatarSync.Source {
+        avatarStore.displaySource(
+            serverAvatarURL: session.user?.avatarURL)
     }
 
     private struct DisplayNameBody: Encodable {

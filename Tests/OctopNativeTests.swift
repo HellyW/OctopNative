@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import OctopNative
 
@@ -1634,5 +1635,132 @@ final class OctopusAvatarCatalogTests: XCTestCase {
             OctopusAvatarCatalog.assignedID(forExpertID: "expert-\($0)")
         })
         XCTAssertGreaterThan(assigned.count, 4)
+    }
+}
+
+// MARK: - Avatar upload / crop / sync priority
+
+final class AvatarSyncTests: XCTestCase {
+    func testUploadContractFieldsAndPath() {
+        XCTAssertEqual(AvatarSync.uploadPath, "/api/auth/me/avatar")
+        XCTAssertEqual(AvatarSync.uploadFieldName, "file")
+        XCTAssertEqual(AvatarSync.customFilename, "avatar.jpg")
+        XCTAssertEqual(AvatarSync.customMimeType, "image/jpeg")
+        XCTAssertEqual(AvatarSync.octopusMimeType, "image/png")
+        XCTAssertEqual(
+            AvatarSync.octopusFilename(id: "hanfu"), "octop-hanfu.png")
+        XCTAssertEqual(AvatarSync.maxUploadBytes, 5 * 1024 * 1024)
+        // Cropped output is far under the server cap by design.
+        XCTAssertLessThan(
+            AvatarCropMath.outputSide * AvatarCropMath.outputSide,
+            AvatarSync.maxUploadBytes)
+    }
+
+    func testFailureClassificationAndDegradation() {
+        XCTAssertEqual(
+            AvatarSync.classify(APIError(
+                status: 404, code: "HTTP_404", message: "")),
+            .unsupported)
+        XCTAssertEqual(
+            AvatarSync.classify(APIError(
+                status: 405, code: "HTTP_405", message: "")),
+            .unsupported)
+        XCTAssertEqual(
+            AvatarSync.classify(APIError(
+                status: 413, code: "AVATAR_TOO_LARGE", message: "")),
+            .tooLarge)
+        XCTAssertEqual(
+            AvatarSync.classify(APIError(
+                status: 400, code: "AVATAR_INVALID", message: "")),
+            .invalid)
+        XCTAssertEqual(
+            AvatarSync.classify(APIError(
+                status: 0, code: "NETWORK", message: "offline")),
+            .network)
+        XCTAssertEqual(
+            AvatarSync.Failure.unsupported.toastText,
+            "当前服务端不支持上传，已保存在本机")
+    }
+
+    func testDisplaySourcePriority() {
+        // Server avatar (last synced choice) wins on launch.
+        XCTAssertEqual(
+            AvatarSync.source(
+                serverAvatarURL: "/api/users/1/avatar?v=2",
+                hasLocalCustom: true, hasLocalOctopus: true),
+            .server)
+        // Old server degradation: local custom > local octopus.
+        XCTAssertEqual(
+            AvatarSync.source(
+                serverAvatarURL: nil,
+                hasLocalCustom: true, hasLocalOctopus: true),
+            .localCustom)
+        XCTAssertEqual(
+            AvatarSync.source(
+                serverAvatarURL: "",
+                hasLocalCustom: false, hasLocalOctopus: true),
+            .localOctopus)
+        XCTAssertEqual(
+            AvatarSync.source(
+                serverAvatarURL: nil,
+                hasLocalCustom: false, hasLocalOctopus: false),
+            .initial)
+    }
+
+    func testLocalCustomFilenameIsolatedAndSanitized() {
+        let alice = AvatarSync.localCustomFilename(
+            scope: "profile-1.alice")
+        let bob = AvatarSync.localCustomFilename(
+            scope: "profile-1.bob")
+        XCTAssertNotEqual(alice, bob)
+        XCTAssertFalse(alice.contains("/"))
+        XCTAssertTrue(alice.hasSuffix(".jpg"))
+    }
+
+    func testCropSourceRectSquareInsideImage() {
+        // Landscape image, no pan/zoom: centred square.
+        let rect = AvatarCropMath.sourceRect(
+            imageSize: CGSize(width: 4000, height: 3000),
+            cropSide: 320, scale: 1, offset: .zero)
+        XCTAssertEqual(rect.width, rect.height, accuracy: 0.001)
+        XCTAssertEqual(rect.height, 3000, accuracy: 0.001)
+        XCTAssertEqual(rect.minX, 500, accuracy: 0.001)
+        XCTAssertEqual(rect.minY, 0, accuracy: 0.001)
+    }
+
+    func testCropPanAndZoomClampedToCoverage() {
+        // Extreme pan is clamped so the box stays covered.
+        let rect = AvatarCropMath.sourceRect(
+            imageSize: CGSize(width: 1000, height: 1000),
+            cropSide: 320, scale: 2,
+            offset: CGSize(width: 10000, height: -10000))
+        XCTAssertGreaterThanOrEqual(rect.minX, 0)
+        XCTAssertGreaterThanOrEqual(rect.minY, 0)
+        XCTAssertLessThanOrEqual(rect.maxX, 1000.001)
+        XCTAssertLessThanOrEqual(rect.maxY, 1000.001)
+        XCTAssertEqual(rect.width, 500, accuracy: 0.001)
+        XCTAssertEqual(AvatarCropMath.clampedScale(0.5), 1)
+        XCTAssertEqual(
+            AvatarCropMath.clampedScale(99),
+            AvatarCropMath.maxScale)
+    }
+
+    func testCropOutputIs512JPEG() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(
+            size: CGSize(width: 800, height: 600), format: format)
+        let image = renderer.image { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+        }
+        let data = try XCTUnwrap(AvatarCropMath.jpegData(
+            image: image, cropSide: 320, scale: 1, offset: .zero))
+        // JPEG magic bytes.
+        XCTAssertTrue(data.starts(with: [0xFF, 0xD8]))
+        let decoded = try XCTUnwrap(UIImage(data: data))
+        XCTAssertEqual(decoded.size.width, 512, accuracy: 0.001)
+        XCTAssertEqual(decoded.size.height, 512, accuracy: 0.001)
+        XCTAssertLessThan(data.count, AvatarSync.maxUploadBytes)
     }
 }

@@ -172,10 +172,13 @@ struct SettingsView: View {
             AvatarView(
                 name: session.user?.displayTitle ?? "?",
                 id: session.user?.id,
-                imageURL: session.user?.avatarURL.flatMap {
-                    session.api?.absoluteURL(serverRelativePath: $0)
-                },
+                imageURL: avatarSource == .server
+                    ? session.user?.avatarURL.flatMap {
+                        session.api?.absoluteURL(serverRelativePath: $0)
+                    } : nil,
                 octopusID: avatarStore.selectedID,
+                localImage: avatarSource == .localCustom
+                    ? avatarStore.localCustomImage : nil,
                 size: Theme.settingsAvatar,
                 cornerRadius: Theme.radiusCard
             )
@@ -207,6 +210,11 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var avatarSource: AvatarSync.Source {
+        avatarStore.displaySource(
+            serverAvatarURL: session.user?.avatarURL)
     }
 
     /// 「管理员 · @username」from real account data; no role on

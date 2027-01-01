@@ -357,6 +357,16 @@ final class AppSession: ObservableObject {
         cacheUser(updated)
     }
 
+    /// Applies the `avatar_url` returned by avatar upload/delete
+    /// without a full profile refetch. The `?v=` cache-buster in
+    /// the URL makes image views reload immediately.
+    func applyAvatarURL(_ avatarURL: String?) {
+        guard var current = user else { return }
+        current.avatarURL = avatarURL
+        user = current
+        cacheUser(current)
+    }
+
     // MARK: - Channels
 
     /// 执行通道切换（自动决策或手动）：换 APIClient baseURL → 重建

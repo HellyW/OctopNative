@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Stable placeholder colour pair for an identity, hashed from its id
 /// (djb2 over UTF-8) so the same expert always lands on the same
@@ -36,9 +37,13 @@ struct AvatarView: View {
     var id: String?
     var imageURL: URL?
     /// Bundled octopus style shown when there is no server avatar
-    /// (user's local choice / expert's hash-assigned skin). Server
-    /// image always wins; see OctopusAvatarCatalog priority rule.
+    /// (user's local choice / expert's hash-assigned skin).
     var octopusID: String?
+    /// On-device custom photo, only when an old server could not
+    /// accept the upload. Callers resolve `AvatarSync.source` and
+    /// pass exactly one of imageURL / localImage / octopusID as
+    /// the winner; the order below is just a safety net.
+    var localImage: UIImage?
     var size: CGFloat = 48
     /// nil → rounded square at 28% of the edge; pass `size / 2` for
     /// circular contexts (call screen).
@@ -71,7 +76,11 @@ struct AvatarView: View {
 
     @ViewBuilder
     private var fallbackTile: some View {
-        if let octopusID {
+        if let localImage {
+            Image(uiImage: localImage)
+                .resizable()
+                .scaledToFill()
+        } else if let octopusID {
             OctopusAvatarImage(
                 id: octopusID, size: size, cornerRadius: effectiveRadius)
         } else {

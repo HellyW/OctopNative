@@ -4,11 +4,16 @@ import UIKit
 /// Bundled octopus avatar catalogue (36 styles, 256×256 PNG in
 /// App/Resources/Avatars, decoded from .b64 siblings in CI).
 ///
-/// Avatar priority rule (applies everywhere via `AvatarView`):
-/// 1. server avatar (`avatar_url` / expert icon) — server semantics
-///    are never overridden by a local choice;
-/// 2. local octopus choice (user) / hash-assigned skin (expert);
-/// 3. first-character placeholder tile.
+/// Avatar sync rule: the user's last explicit choice wins and is
+/// synced to the server — uploading a custom photo or tapping an
+/// octopus both POST to `/api/auth/me/avatar` and overwrite the
+/// server avatar (see `AvatarSync`). On launch the server
+/// `avatar_url` is what displays. Display priority:
+/// 1. server avatar (`avatar_url` / expert icon);
+/// 2. local custom photo (only when an old server rejected the
+///    upload with 404/405 and it was degraded to on-device);
+/// 3. local octopus choice (user) / hash-assigned skin (expert);
+/// 4. first-character placeholder tile.
 enum OctopusAvatarCatalog {
     static let defaultID = "classic"
 
@@ -99,18 +104,46 @@ enum OctopusAvatarCatalog {
     }
 }
 
-/// User's locally chosen octopus avatar. Local-only preference:
-/// never uploaded, never replaces a server avatar (see priority
-/// rule on `OctopusAvatarCatalog`). Main-thread only: every caller
-/// is a SwiftUI view lifecycle/task.
+/// User's avatar choice state for one account: the locally
+/// recorded octopus selection (offline fallback + DELETE
+/// fallback), whether the last explicit choice was a custom
+/// photo, and the degraded on-device custom photo itself (only
+/// present when the server does not support avatar upload).
+/// Main-thread only: every caller is a SwiftUI view lifecycle/task.
 final class OctopusAvatarStore: ObservableObject {
     static let shared = OctopusAvatarStore()
 
     @Published private(set) var selectedID: String =
         OctopusAvatarCatalog.defaultID
+    /// Last explicit choice was an uploaded custom photo (vs an
+    /// octopus). Drives the picker checkmark; display itself
+    /// follows `AvatarSync.source`.
+    @Published private(set) var choiceIsCustom = false
+    /// Custom photo kept on-device because the server has no
+    /// avatar route (404/405). Nil on supporting servers.
+    @Published private(set) var localCustomImage: UIImage?
     private var scope = ""
 
     private init() {}
+
+    /// Which avatar source should display for the signed-in user.
+    func displaySource(serverAvatarURL: String?) -> AvatarSync.Source {
+        AvatarSync.source(
+            serverAvatarURL: serverAvatarURL,
+            hasLocalCustom: localCustomImage != nil,
+            hasLocalOctopus: true)
+    }
+
+    private var choiceKey: String { "avatarChoice.v1." + scope }
+
+    private var localCustomURL: URL? {
+        guard !scope.isEmpty,
+              let support = FileManager.default.urls(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask).first else { return nil }
+        return support.appendingPathComponent(
+            AvatarSync.localCustomFilename(scope: scope))
+    }
 
     /// Bind to the signed-in account and load its saved choice.
     /// Safe to call repeatedly (settings/account/picker appear).
@@ -120,15 +153,67 @@ final class OctopusAvatarStore: ObservableObject {
         let stored = UserDefaults.standard.string(
             forKey: OctopusAvatarCatalog.storageKey(scope: scope))
         selectedID = OctopusAvatarCatalog.resolve(stored)
+        choiceIsCustom = UserDefaults.standard.string(
+            forKey: choiceKey) == "custom"
+        if let url = localCustomURL,
+           let data = try? Data(contentsOf: url) {
+            localCustomImage = UIImage(data: data)
+        } else {
+            localCustomImage = nil
+        }
     }
 
+    /// Record an octopus choice locally (the picker syncs it to
+    /// the server; this is the offline/DELETE fallback record).
+    /// Supersedes any degraded local custom photo.
     func select(_ id: String) {
         let resolved = OctopusAvatarCatalog.resolve(id)
         selectedID = resolved
+        choiceIsCustom = false
+        clearLocalCustomFile()
         guard !scope.isEmpty else { return }
         UserDefaults.standard.set(
             resolved,
             forKey: OctopusAvatarCatalog.storageKey(scope: scope))
+        UserDefaults.standard.set("octopus", forKey: choiceKey)
+    }
+
+    /// Custom photo accepted by the server: no on-device copy is
+    /// kept, so a later DELETE falls back to the octopus choice.
+    func markCustomUploaded() {
+        choiceIsCustom = true
+        clearLocalCustomFile()
+        guard !scope.isEmpty else { return }
+        UserDefaults.standard.set("custom", forKey: choiceKey)
+    }
+
+    /// Old server: keep the custom photo on-device, per account.
+    func saveLocalCustom(data: Data) {
+        choiceIsCustom = true
+        localCustomImage = UIImage(data: data)
+        guard !scope.isEmpty else { return }
+        UserDefaults.standard.set("custom", forKey: choiceKey)
+        guard let url = localCustomURL else { return }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Avatar removed: fall back to the recorded octopus choice
+    /// (default classic when none was ever recorded).
+    func markRemoved() {
+        choiceIsCustom = false
+        clearLocalCustomFile()
+        guard !scope.isEmpty else { return }
+        UserDefaults.standard.set("octopus", forKey: choiceKey)
+    }
+
+    private func clearLocalCustomFile() {
+        localCustomImage = nil
+        if let url = localCustomURL {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 }
 
