@@ -16,6 +16,7 @@ struct AgentDetailView: View {
     @State private var busyAction: String?
     @State private var errorMessage: String?
     @State private var noticeMessage: String?
+    @State private var toast: ToastMessage?
 
     var body: some View {
         List {
@@ -171,6 +172,7 @@ struct AgentDetailView: View {
         .refreshable { await load() }
         .task { await load() }
         .errorAlert($errorMessage)
+        .toast($toast)
     }
 
     private func kindText(_ kind: String) -> String {
@@ -305,7 +307,7 @@ struct AgentDetailView: View {
             try await api.sendVoid(method: "POST", path: agentPath + "/read")
             session.noteUnreadChanged()
             Haptics.success()
-            noticeMessage = "已标记全部已读。"
+            toast = .success("已标记全部已读")
         } catch let error as APIError {
             errorMessage = error.displayMessage
         } catch {

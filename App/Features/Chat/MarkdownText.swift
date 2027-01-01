@@ -11,6 +11,8 @@ import UIKit
 struct MarkdownText: View {
     var text: String
 
+    @State private var toast: ToastMessage?
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacingM) {
             ForEach(Array(Self.blocks(of: text).enumerated()), id: \.offset) { _, block in
@@ -18,6 +20,7 @@ struct MarkdownText: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .toast($toast)
     }
 
     enum Block: Equatable {
@@ -97,6 +100,7 @@ struct MarkdownText: View {
                     Button {
                         Haptics.selection()
                         UIPasteboard.general.string = code
+                        toast = .success("代码已复制")
                     } label: {
                         Label("复制", systemImage: "doc.on.doc")
                             .font(Typography.micro)

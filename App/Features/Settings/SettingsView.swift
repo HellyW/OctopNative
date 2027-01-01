@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var capabilityTick = 0
     @State private var cacheSizeText = "—"
     @State private var cacheError: String?
+    @State private var toast: ToastMessage?
 
     var body: some View {
         NavigationStack {
@@ -166,6 +167,7 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .listSectionSpacing(.compact)
             .errorAlert($cacheError)
+            .toast($toast)
             .task {
                 cacheSizeText = await cacheSizeLabel()
             }
@@ -263,6 +265,7 @@ struct SettingsView: View {
         guard let urlString = session.baseURL?.absoluteString else { return }
         UIPasteboard.general.string = urlString
         Haptics.success()
+        toast = .success("服务器地址已复制")
     }
 
     private func cacheSizeLabel() async -> String {
