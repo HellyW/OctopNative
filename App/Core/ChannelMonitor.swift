@@ -215,7 +215,7 @@ final class ChannelMonitor: ObservableObject {
     /// 拿到 HTTP 响应即视为可达（SETUP_REQUIRED 标注「可达但未初始化」；
     /// ≥400 与解析失败同样证明链路通）。失败文案只含错误类别，
     /// 绝不含服务器地址（§6.4）。
-    nonisolated static func defaultProbe(kind: ChannelKind, url: URL) async -> ChannelProbeResult {
+    @MainActor static func defaultProbe(kind: ChannelKind, url: URL) async -> ChannelProbeResult {
         let client = APIClient(baseURL: url, token: nil)
         let started = Date()
         func elapsedMS() -> Int? {

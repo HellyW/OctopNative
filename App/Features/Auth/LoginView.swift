@@ -565,13 +565,15 @@ struct LoginView: View {
             errorMessage = "内网、外网地址至少填一个"
             return
         }
-        guard let intranetURL = trimmedIntranet.isEmpty
-            ? nil : APIClient.normalizeBaseURL(trimmedIntranet) else {
+        let intranetURL: URL? = trimmedIntranet.isEmpty
+            ? nil : APIClient.normalizeBaseURL(trimmedIntranet)
+        guard trimmedIntranet.isEmpty || intranetURL != nil else {
             errorMessage = "内网地址无效"
             return
         }
-        guard let extranetURL = trimmedExtranet.isEmpty
-            ? nil : APIClient.normalizeBaseURL(trimmedExtranet) else {
+        let extranetURL: URL? = trimmedExtranet.isEmpty
+            ? nil : APIClient.normalizeBaseURL(trimmedExtranet)
+        guard trimmedExtranet.isEmpty || extranetURL != nil else {
             errorMessage = "外网地址无效"
             return
         }

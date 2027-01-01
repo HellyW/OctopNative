@@ -166,7 +166,7 @@ enum CrashLogVault {
         do {
             try fm.moveItem(at: pending, to: target)
         } catch {
-            log.error("rollover failed \(error.code)")
+            log.error("rollover failed \((error as NSError).code)")
         }
     }
 
@@ -219,7 +219,7 @@ enum CrashLogVault {
                 to: dir.appendingPathComponent(fileName), options: .atomic)
             pruneOldRecords()
         } catch {
-            log.error("write failed \(error.code)")
+            log.error("write failed \((error as NSError).code)")
         }
     }
 
@@ -236,7 +236,7 @@ enum CrashLogVault {
                 at: url, withIntermediateDirectories: true)
             return url
         } catch {
-            log.error("mkdir failed \(error.code)")
+            log.error("mkdir failed \((error as NSError).code)")
             return nil
         }
     }
@@ -309,7 +309,7 @@ enum CrashLogVault {
             try combined.write(to: url, options: .atomic)
             return url
         } catch {
-            log.error("export failed \(error.code)")
+            log.error("export failed \((error as NSError).code)")
             return nil
         }
     }

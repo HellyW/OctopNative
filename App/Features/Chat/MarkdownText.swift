@@ -114,7 +114,7 @@ struct MarkdownText: View {
                 .padding(.horizontal, Theme.spacingM)
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(code)
-                        .font(.system(Typography.caption, design: .monospaced))
+                        .font(.system(.footnote, design: .monospaced))
                         .lineSpacing(2)
                         .textSelection(.enabled)
                         .padding(.horizontal, Theme.spacingM)
