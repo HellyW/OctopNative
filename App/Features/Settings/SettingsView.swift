@@ -209,6 +209,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
             .listSectionSpacing(.compact)
             .errorAlert($cacheError)
             .toast($toast)

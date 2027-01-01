@@ -81,7 +81,7 @@ struct ConversationsView: View {
                 value: listPhase
             )
             .navigationTitle("会话")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .minimalBackButtonTitle()
             .searchable(text: $searchText, prompt: "搜索专家或对话")
             .refreshable { await load() }
