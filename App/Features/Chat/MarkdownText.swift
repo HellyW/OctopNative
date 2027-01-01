@@ -92,16 +92,18 @@ struct MarkdownText: View {
                 }
             }
         case .quote(let text):
-            HStack(spacing: Theme.spacingM) {
-                RoundedRectangle(cornerRadius: Theme.radiusStroke, style: .continuous)
-                    .fill(Theme.accent)
-                    .frame(width: 3)
-                Text(Self.attributed(text))
-                    .font(Typography.body)
-                    .lineSpacing(Theme.readingLineSpacing)
-                    .foregroundStyle(Theme.textSecondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: Theme.spacingM) {
+                Image(systemName: "quote.opening")
+                    .font(Typography.symbol(Typography.caption))
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(Self.attributed(text))
+                        .font(Typography.body)
+                        .lineSpacing(Theme.readingLineSpacing)
+                        .foregroundStyle(Theme.textSecondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .padding(.vertical, Theme.spacingM)
             .padding(.horizontal, Theme.spacingL)
@@ -115,6 +117,9 @@ struct MarkdownText: View {
         case .code(let language, let code):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Theme.spacingS) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(Typography.symbol(Typography.micro))
+                        .foregroundStyle(Theme.textTertiary)
                     Text((language ?? "代码").uppercased())
                         .font(Typography.micro.weight(.semibold))
                         .foregroundStyle(Theme.textSecondary)

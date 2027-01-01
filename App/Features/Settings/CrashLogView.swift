@@ -28,6 +28,7 @@ struct CrashLogView: View {
         }
         .navigationTitle("崩溃日志")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: Theme.spacingS) {

@@ -149,6 +149,7 @@ struct AccountSettingsView: View {
             value: noticeMessage
         )
         .navigationTitle("账号")
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .task {
             avatarStore.configure(scope: OctopusAvatarCatalog.scope(
@@ -293,6 +294,7 @@ struct ChangePasswordView: View {
         )
         .navigationTitle("修改密码")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private var canSubmit: Bool {

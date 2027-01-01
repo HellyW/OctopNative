@@ -32,6 +32,7 @@ struct ConversationsView: View {
     @State private var openingAgentId: String?
     @State private var route: ChatRoute?
     @State private var detailAgent: AgentSummary?
+    @State private var showSearch = false
 
     var body: some View {
         NavigationStack {
@@ -47,33 +48,98 @@ struct ConversationsView: View {
                     )
                     .transition(.opacity)
                 } else {
-                    List(filteredSummaries) { summary in
-                        conversationRow(summary)
-                            .listRowInsets(EdgeInsets(
-                                top: Theme.spacingM,
-                                leading: Theme.screenMargin,
-                                bottom: Theme.spacingM,
-                                trailing: Theme.screenMargin))
-                            .listRowSeparatorTint(Theme.borderStrong)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in
-                                Theme.screenMargin + Theme.avatarRow
-                                    + Theme.spacingM
+                    VStack(spacing: 0) {
+                        if showSearch {
+                            // Glass search field — revealed on pull-down.
+                            HStack(spacing: Theme.spacingS) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(Typography.symbol(Typography.secondary))
+                                    .foregroundStyle(Theme.textTertiary)
+                                TextField("搜索专家或对话", text: $searchText)
+                                    .font(Typography.body)
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .textInputAutocapitalization(.never)
+                                if !searchText.isEmpty {
+                                    Button {
+                                        searchText = ""
+                                        Haptics.selection()
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(Theme.textTertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .listRowBackground(
-                                summary.pinned
-                                    ? Theme.overlaySubtle : Theme.bg)
+                            .padding(.horizontal, Theme.spacingM)
+                            .padding(.vertical, Theme.spacingS)
+                            .glassChrome(in: Capsule())
+                            .padding(.horizontal, Theme.screenMargin)
+                            .padding(.top, Theme.spacingS)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        }
+
+                        List(filteredSummaries) { summary in
+                            conversationRow(summary)
+                                .listRowInsets(EdgeInsets(
+                                    top: Theme.spacingM,
+                                    leading: Theme.screenMargin,
+                                    bottom: Theme.spacingM,
+                                    trailing: Theme.screenMargin))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                    Button {
+                                        togglePin(summary)
+                                    } label: {
+                                        Label(summary.pinned ? "取消置顶" : "置顶",
+                                              systemImage: summary.pinned
+                                                ? "pin.slash" : "pin")
+                                    }
+                                    .tint(Theme.warning)
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    if summary.unreadCount > 0 {
+                                        Button {
+                                            markRead(summary)
+                                        } label: {
+                                            Label("标为已读", systemImage: "envelope.open")
+                                        }
+                                        .tint(Theme.success)
+                                    }
+                                    Button {
+                                        detailAgent = summary.agent
+                                    } label: {
+                                        Label("详情", systemImage: "person.crop.circle")
+                                    }
+                                    .tint(Theme.accent)
+                                }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .background(Theme.bg)
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: ConversationScrollOffsetKey.self,
+                                    value: geo.frame(in: .named("convScroll")).minY
+                                )
+                            }
+                        )
+                        .coordinateSpace(name: "convScroll")
+                        .onPreferenceChange(ConversationScrollOffsetKey.self) { value in
+                            let revealed = value > 8
+                            if revealed != showSearch {
+                                withAnimation(Theme.quick(reduceMotion: reduceMotion)) {
+                                    showSearch = revealed
+                                }
+                            }
+                        }
+                        .animation(
+                            Theme.standard(reduceMotion: reduceMotion),
+                            value: summaries.map(\.id)
+                        )
+                        .transition(.opacity)
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(Theme.bg)
-                    // Reorder (pin / fresh activity) glides instead of
-                    // teleporting; identity is the expert, so rows
-                    // move rather than being rebuilt.
-                    .animation(
-                        Theme.standard(reduceMotion: reduceMotion),
-                        value: summaries.map(\.id)
-                    )
-                    .transition(.opacity)
                 }
             }
             .animation(
@@ -83,7 +149,6 @@ struct ConversationsView: View {
             .navigationTitle("会话")
             .navigationBarTitleDisplayMode(.inline)
             .minimalBackButtonTitle()
-            .searchable(text: $searchText, prompt: "搜索专家或对话")
             .refreshable { await load() }
             .navigationDestination(item: $route) { route in
                 ChatView(agent: route.agent, initialThread: route.thread)
@@ -537,6 +602,15 @@ struct ConversationsView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// Scroll offset reported by the conversation list, so the glass search
+/// bar can fade out below it.
+private struct ConversationScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 

@@ -291,10 +291,12 @@ private struct ChatContentView: View {
     }
 
     /// Muse-style custom header, replacing the system navigation bar:
-    /// back chevron on the left, the live identity centred above the
-    /// status capsule, phone on the right. The identity itself is the
-    /// menu entry — history, expert detail and model/mode stay
-    /// reachable without a fourth button on the bar.
+    /// split floating glass pieces instead of one full-width bar — a
+    /// back disc on the left, call and detail discs on the right, the
+    /// avatar in its own glass ring, and the status line as a glass
+    /// capsule under it. The identity itself is the menu entry —
+    /// history, expert detail and model/mode stay reachable without a
+    /// fourth button on the bar.
     private var customHeader: some View {
         ZStack {
             // Centre identity: avatar on top, status line under it;
@@ -329,11 +331,18 @@ private struct ChatContentView: View {
                         },
                         size: Theme.headerAvatar
                     )
+                    .padding(2)
+                    .glassChrome(
+                        floating: true, in: Circle()
+                    )
                     ChatStatusLine(
                         mood: viewModel.avatarMood,
                         name: agent.name,
                         statusText: viewModel.statusText
                     )
+                    .padding(.horizontal, Theme.spacingM)
+                    .padding(.vertical, Theme.spacingXS)
+                    .glassChrome(in: Capsule())
                 }
                 .frame(maxWidth: Theme.headerIdentityMaxWidth)
                 .contentShape(Rectangle())
@@ -341,15 +350,14 @@ private struct ChatContentView: View {
             .accessibilityLabel("\(agent.name)，\(viewModel.statusText)。更多操作")
 
             HStack(alignment: .bottom) {
-                // Muse chrome: thin-line, low-contrast glyphs that
-                // recede behind the centred identity.
+                // Left glass disc — back.
                 Button {
                     Haptics.selection()
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(Typography.symbol(Typography.body))
-                        .foregroundStyle(Theme.textSecondary)
+                        .foregroundStyle(Theme.textPrimary)
                         .frame(
                             width: Theme.minTouchTarget,
                             height: Theme.minTouchTarget
@@ -358,56 +366,59 @@ private struct ChatContentView: View {
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("返回")
+                .glassChrome(
+                    floating: true, in: Circle()
+                )
 
                 Spacer()
 
-                Button {
-                    Haptics.selection()
-                    dictation.stop()
-                    ttsPlayer.stop()
-                    showingCall = true
-                } label: {
-                    Image(systemName: "phone")
-                        .font(Typography.symbol(Typography.body))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(
-                            width: Theme.minTouchTarget,
-                            height: Theme.minTouchTarget
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.pressable)
-                .accessibilityLabel("语音通话")
+                // Right glass discs — call + detail.
+                HStack(spacing: Theme.spacingS) {
+                    Button {
+                        Haptics.selection()
+                        dictation.stop()
+                        ttsPlayer.stop()
+                        showingCall = true
+                    } label: {
+                        Image(systemName: "phone")
+                            .font(Typography.symbol(Typography.body))
+                            .foregroundStyle(Theme.textPrimary)
+                            .frame(
+                                width: Theme.minTouchTarget,
+                                height: Theme.minTouchTarget
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("语音通话")
+                    .glassChrome(
+                        floating: true, in: Circle()
+                    )
 
-                // "更多" — Muse's third bar item. Opens the expert
-                // detail sheet (edit expert info).
-                Button {
-                    Haptics.selection()
-                    showingDetail = true
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(Typography.symbol(Typography.body))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(
-                            width: Theme.minTouchTarget,
-                            height: Theme.minTouchTarget
-                        )
-                        .contentShape(Rectangle())
+                    Button {
+                        Haptics.selection()
+                        showingDetail = true
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(Typography.symbol(Typography.body))
+                            .foregroundStyle(Theme.textPrimary)
+                            .frame(
+                                width: Theme.minTouchTarget,
+                                height: Theme.minTouchTarget
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("专家详情")
+                    .glassChrome(
+                        floating: true, in: Circle()
+                    )
                 }
-                .buttonStyle(.pressable)
-                .accessibilityLabel("专家详情")
             }
         }
         .padding(.horizontal, Theme.spacingS)
         .padding(.top, Theme.spacingS)
         .padding(.bottom, Theme.spacingXS)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) {
-            // Hairline separating the glass header from the stream.
-            Rectangle()
-                .fill(Theme.borderSubtle)
-                .frame(height: 0.5)
-        }
         .animation(
             Theme.standard(reduceMotion: reduceMotion),
             value: viewModel.avatarMood
@@ -928,7 +939,8 @@ private struct ChatContentView: View {
                     // The composer VStack already pads to the screen
                     // margin — an extra inset here would double-indent
                     // the chips against the field.
-                    .padding(.vertical, Theme.spacingXS)
+                    .padding(.top, Theme.spacingS)
+                    .padding(.bottom, Theme.spacingXS)
                 }
                 .transition(.opacity)
             }
@@ -1175,7 +1187,7 @@ private struct ChatContentView: View {
             .glassChrome(
                 floating: true,
                 in: RoundedRectangle(
-                    cornerRadius: Theme.radiusBubble, style: .continuous)
+                    cornerRadius: Theme.radiusSheet, style: .continuous)
             )
             composerHint
         }

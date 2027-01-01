@@ -378,7 +378,7 @@ struct ToolCallRow: View {
             // finished calls answer "what came back" without expanding.
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 HStack(spacing: Theme.spacingS) {
-                    Image(systemName: tool.isFinished ? "checkmark.circle" : "wrench.and.screwdriver")
+                    Image(systemName: Self.icon(for: tool))
                         .font(Typography.symbol(Typography.secondary))
                         .foregroundStyle(
                             tool.isError ? Theme.destructive : Theme.textSecondary
@@ -423,12 +423,54 @@ struct ToolCallRow: View {
             }
             .contentShape(Rectangle())
         }
-        .padding(.horizontal, Theme.spacingM)
+        .padding(.horizontal, Theme.spacingL)
         .themeCard(radius: Theme.radiusCard)
         .animation(
             Theme.standard(reduceMotion: reduceMotion),
             value: isExpanded
         )
+    }
+
+    /// Semantic icon per tool family — browses/searches read as a
+    /// magnifier, web as a globe, terminal stays a terminal. Falls
+    /// back to the generic wrench; finished+failed overrides with
+    /// checkmark-circle / the destructive tint from the caller.
+    static func icon(for tool: ToolCallDisplay) -> String {
+        if tool.isError { return "exclamationmark.triangle" }
+        if tool.isFinished { return "checkmark.circle" }
+        let name = tool.name.lowercased()
+        if name.contains("browser") || name.contains("web")
+            || name.contains("browse") {
+            return "safari"
+        }
+        if name.contains("search") || name.contains("find") {
+            return "magnifyingglass"
+        }
+        if name.contains("file") || name.contains("write")
+            || name.contains("read") || name.contains("document") {
+            return "doc.text"
+        }
+        if name.contains("code") || name.contains("exec")
+            || name.contains("terminal") || name.contains("shell")
+            || name.contains("command" ) {
+            return "terminal"
+        }
+        if name.contains("image") || name.contains("photo")
+            || name.contains("draw") || name.contains("paint") {
+            return "photo"
+        }
+        if name.contains("knowledge") || name.contains("vector")
+            || name.contains("memory") {
+            return "books.vertical"
+        }
+        if name.contains("calendar") || name.contains("cron")
+            || name.contains("schedule") {
+            return "clock"
+        }
+        if name.contains("mail") || name.contains("message") {
+            return "envelope"
+        }
+        return "wrench.and.screwdriver"
     }
 }
 /// Bottom-centred capsule for the pull-refresh flow: progress ring

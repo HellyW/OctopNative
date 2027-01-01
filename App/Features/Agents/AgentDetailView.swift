@@ -214,6 +214,7 @@ struct AgentDetailView: View {
         }
         .navigationTitle("专家详情")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .animation(
             Theme.standard(reduceMotion: reduceMotion),
             value: noticeMessage

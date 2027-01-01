@@ -126,6 +126,7 @@ struct ChannelSettingsView: View {
             }
         }
         .navigationTitle("服务器通道")
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .errorAlert($errorMessage)
         .onAppear(perform: load)

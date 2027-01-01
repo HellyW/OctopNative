@@ -89,6 +89,7 @@ struct VoiceSettingsView: View {
             Theme.standard(reduceMotion: reduceMotion), value: active?.tts)
         .navigationTitle("语音")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .refreshable { await load() }
         .task { await load() }
         .errorAlert($errorMessage)

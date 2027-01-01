@@ -119,6 +119,7 @@ struct UsageView: View {
             Theme.quick(reduceMotion: reduceMotion), value: isLoading)
         .navigationTitle("用量统计")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .refreshable { await load() }
         .task { await load() }
     }

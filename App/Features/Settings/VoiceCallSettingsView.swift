@@ -31,6 +31,7 @@ struct VoiceCallSettingsView: View {
         }
         .navigationTitle("语音通话")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .task {
             refreshKeyHint()
             urlInput = endpoint.isDefault ? "" : endpoint.url

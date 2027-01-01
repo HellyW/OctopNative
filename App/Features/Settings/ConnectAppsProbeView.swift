@@ -68,6 +68,7 @@ struct ConnectAppsProbeView: View {
             }
         }
         .navigationTitle("连接应用")
+        .toolbar(.hidden, for: .tabBar)
         .onAppear {
             if state != .supported {
                 capabilities.beginProbing(.connectApps)

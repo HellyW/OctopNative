@@ -143,6 +143,7 @@ struct CronListView: View {
         )
         .navigationTitle("定时任务")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

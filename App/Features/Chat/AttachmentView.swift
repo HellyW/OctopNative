@@ -93,7 +93,7 @@ struct AttachmentView: View {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: Self.iconName(for: attachment.kind))
                     .font(Typography.symbol(Typography.secondary))
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(Self.iconTint(for: attachment.kind))
                 Text(attachment.filename)
                     .font(Typography.caption)
                     .lineLimit(1)
@@ -119,6 +119,18 @@ struct AttachmentView: View {
         case "video": return "film"
         case "audio": return "waveform"
         default: return "doc"
+        }
+    }
+
+    /// Type-tinted icon so a chip's kind reads at a glance: images in
+    /// the status-info blue, video/audio/video magenta-orange… all
+    /// from the Theme status ramp, never ad-hoc colours.
+    static func iconTint(for kind: String) -> Color {
+        switch kind {
+        case "image": return Theme.info
+        case "video": return Theme.warning
+        case "audio": return Theme.accent
+        default: return Theme.textSecondary
         }
     }
 

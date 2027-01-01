@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var cacheSizeText = "—"
     @State private var knowledgeCountText = "—"
     @State private var usageValueText = "—"
+    @State private var cronCountText = "—"
     @State private var cacheError: String?
     @State private var toast: ToastMessage?
 
@@ -99,9 +100,9 @@ struct SettingsView: View {
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(
             top: Theme.spacingS,
-            leading: Theme.spacingXL,
+            leading: Theme.screenMargin,
             bottom: 0,
-            trailing: Theme.spacingXL))
+            trailing: Theme.screenMargin))
     }
 
     private var profileSection: some View {
@@ -159,9 +160,9 @@ struct SettingsView: View {
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(
             top: 0,
-            leading: Theme.spacingXL,
+            leading: Theme.screenMargin,
             bottom: 0,
-            trailing: Theme.spacingXL))
+            trailing: Theme.screenMargin))
     }
 
     @ViewBuilder
@@ -247,9 +248,9 @@ struct SettingsView: View {
             ) {
                 KnowledgeListView()
             }
-            // No cheap cross-expert total exists (cron is per-agent),
-            // so the value stays "—" rather than a fabricated count.
-            capabilityLink(.cron, systemImage: "clock.badge", value: "—") {
+            // Cron is per-expert on the server, so the total sums each
+            // expert's status count. Failures keep "—" (never 0).
+            capabilityLink(.cron, systemImage: "clock.badge", value: cronCountText) {
                 CronListView(initialAgentId: nil)
             }
             capabilityLink(
@@ -491,6 +492,39 @@ struct SettingsView: View {
             ]
         ) {
             usageValueText = Self.groupedNumber(summary.totalTokens)
+        }
+        await loadCronCount(api: api)
+    }
+
+    /// Sum of each expert's cron-job count from `/status`. Any
+    /// failure keeps "—" — a partial sum would read as a real total.
+    private func loadCronCount(api: APIClient) async {
+        guard let agents: [AgentSummary] = try? await api.send(
+            method: "GET", path: "/api/agents",
+            query: [URLQueryItem(name: "scope", value: "mine")]
+        ) else { return }
+        var total = 0
+        var complete = true
+        await withTaskGroup(of: Int?.self) { group in
+            for agent in agents {
+                group.addTask {
+                    let status: AgentStatus? = try? await api.send(
+                        method: "GET",
+                        path: APIClient.agentPath(agent.agentId) + "/status"
+                    )
+                    return status?.cronJobCount
+                }
+            }
+            for await count in group {
+                if let count {
+                    total += count
+                } else {
+                    complete = false
+                }
+            }
+        }
+        if complete {
+            cronCountText = "\(total)"
         }
     }
 

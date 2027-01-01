@@ -1,3 +1,4 @@
+import AVFAudio
 import SwiftUI
 
 @main
@@ -6,6 +7,14 @@ struct OctopNativeApp: App {
 
     init() {
         CrashLogVault.bootstrap()
+        // AVFoundation's default session category (soloAmbient) is
+        // non-mixable: the looping avatar clip on the chat page would
+        // interrupt other apps' audio the moment it starts. Base
+        // category mixes with others; voice features (dictation,
+        // TTS, calls) set their own categories explicitly and keep
+        // their duck/pause semantics.
+        try? AVAudioSession.sharedInstance().setCategory(
+            .ambient, options: [.mixWithOthers])
     }
 
     var body: some Scene {

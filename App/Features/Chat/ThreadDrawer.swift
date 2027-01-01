@@ -103,8 +103,10 @@ struct ThreadDrawer: View {
         }
         .frame(width: 300)
         .frame(maxHeight: .infinity)
-        .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSheet, style: .continuous))
+        .glassChrome(
+            floating: true,
+            in: RoundedRectangle(cornerRadius: Theme.radiusSheet, style: .continuous)
+        )
         .floatingShadow()
         .offset(x: isPresented ? effectiveOffset : 340)
         .animation(

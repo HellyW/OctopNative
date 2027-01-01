@@ -121,6 +121,7 @@ struct KnowledgeListView: View {
         )
         .navigationTitle("知识库")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if canCreate {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -381,6 +382,7 @@ struct KnowledgeDocumentsView: View {
         )
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             if canWrite {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -728,6 +730,7 @@ struct KnowledgePreviewView: View {
         }
         .navigationTitle(document.filename)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .task { await load() }
     }
 
