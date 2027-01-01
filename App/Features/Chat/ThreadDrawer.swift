@@ -229,47 +229,6 @@ struct ThreadDrawer: View {
     }
 }
 
-/// Long-press-anywhere affordance: a ring counts down around a
-/// 「新会话」 target while the press holds; completing the ring opens a
-/// fresh thread. Releasing early cancels silently — nothing fires by
-/// accident. Pure presentation; the gesture lives in ChatContentView.
-struct NewChatHoldRing: View {
-    /// 0…1 progress of the hold.
-    var progress: Double
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Theme.overlayPressed, lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: progress)
-                .stroke(Theme.accent, lineWidth: 3)
-                .rotationEffect(.degrees(-90))
-            VStack(spacing: 2) {
-                Image(systemName: "plus.message")
-                    .font(Typography.symbol(Typography.body))
-                    .foregroundStyle(Theme.accent)
-                Text("新会话")
-                    .font(Typography.micro)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .padding(.top, Theme.spacingXS)
-        }
-        .frame(width: 68, height: 68)
-        .background(.regularMaterial, in: Circle())
-        .overlay {
-            Circle().strokeBorder(Theme.borderStrong, lineWidth: 1)
-        }
-        .cardShadow()
-        .scaleEffect(0.9 + 0.1 * progress)
-        .animation(Theme.strokeFollow(reduceMotion: reduceMotion), value: progress)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("长按创建新会话")
-    }
-}
-
 /// Composer quick actions: one tap fires a slash command straight
 /// through the ordinary `user_turn` — no draft editing step, no new
 /// endpoint. The command text lands in the transcript verbatim so

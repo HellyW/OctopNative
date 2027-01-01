@@ -193,12 +193,6 @@ enum Theme {
         reduceMotion ? nil : .easeOut(duration: 0.12)
     }
 
-    /// Continuous stroke following (progress rings); a fade collapse
-    /// reads as a glitch here, so it survives Reduce Motion.
-    static func strokeFollow(reduceMotion: Bool) -> Animation? {
-        .linear(duration: 0.05)
-    }
-
     // MARK: - Dynamic colour plumbing
 
     /// Dynamic light/dark pair builder — also used by palette

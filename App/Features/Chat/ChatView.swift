@@ -66,16 +66,10 @@ private struct ChatContentView: View {
     /// shatter burst.
     @State private var pendingFrames: [String: CGRect] = [:]
     /// One shared simultaneous drag analysis: left swipe opens the
-    /// drawer, long hold (≈1.3 s, <10 pt travel) starts the new-chat
-    /// ring, pull-down dismisses the keyboard, pull-up at the bottom
-    /// arms the two-stage refresh.
+    /// drawer, pull-down dismisses the keyboard, pull-up at the
+    /// bottom arms the two-stage refresh.
     @State private var dragBegan = false
     @State private var dragStart = CGPoint.zero
-    @State private var dragMaxTravel: CGFloat = 0
-    @State private var dragStartDate = Date.distantPast
-    @State private var holdActive = false
-    @State private var holdStartDate = Date.distantPast
-    @State private var holdTriggered = false
     /// Global frames of horizontally scrolling Markdown content
     /// (tables / code blocks). A left swipe starting inside one
     /// scrolls that content and must not open the drawer.
@@ -159,24 +153,6 @@ private struct ChatContentView: View {
             value: viewModel.connectionState
         )
         .background(Theme.bg)
-        // New-chat hold ring: centred while the finger stays put,
-        // completes at `ChatGestures.holdDuration`, cancels on release.
-        .overlay {
-            if holdActive {
-                TimelineView(.animation(minimumInterval: 0.05)) { context in
-                    NewChatHoldRing(
-                        progress: min(
-                            1,
-                            max(
-                                0,
-                                context.date.timeIntervalSince(holdStartDate)
-                                    / ChatGestures.holdDuration
-                            )
-                        )
-                    )
-                }
-            }
-        }
         // Thread drawer rides above everything, pulled in by a left
         // swipe on the list; hit testing stays off while closed so
         // chat interaction is untouched.
@@ -753,52 +729,19 @@ private struct ChatContentView: View {
         }
     }
 
-    // MARK: - Gestures (drawer / hold-to-create / pull refresh)
+    // MARK: - Gestures (drawer / pull refresh)
 
-    /// One simultaneous drag gesture shared by four behaviours:
-    /// left swipe opens the thread drawer, a still long hold runs
-    /// the new-chat ring, pull-down dismisses the keyboard, and a
-    /// two-stage pull-up at the bottom syncs history.
+    /// One simultaneous drag gesture shared by three behaviours:
+    /// left swipe opens the thread drawer, pull-down dismisses the
+    /// keyboard, and a two-stage pull-up at the bottom syncs history.
     private var pageDrag: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 if !dragBegan {
                     dragBegan = true
                     dragStart = value.startLocation
-                    dragStartDate = Date()
-                    dragMaxTravel = 0
-                    holdTriggered = false
                 }
-                let travel = abs(value.translation.width)
-                    + abs(value.translation.height)
-                dragMaxTravel = max(dragMaxTravel, travel)
                 guard !isDrawerOpen else { return }
-                let held = Date().timeIntervalSince(dragStartDate)
-                // New-chat hold: arms after `ringDelay` (kept past the
-                // context menu's own trigger time, so a message press
-                // opens its menu and cancels this drag before any ring
-                // appears); any real travel cancels.
-                if dragMaxTravel < ChatGestures.holdMaxTravel,
-                   held >= ChatGestures.ringDelay {
-                    if !holdActive, !holdTriggered {
-                        holdActive = true
-                        holdStartDate = dragStartDate
-                            .addingTimeInterval(ChatGestures.ringDelay)
-                        Haptics.light()
-                    }
-                    // Fire at completion, not at release: a still
-                    // finger may produce no further change events.
-                    if holdActive, !holdTriggered,
-                       held >= ChatGestures.ringDelay + ChatGestures.holdDuration {
-                        holdTriggered = true
-                        holdActive = false
-                        Haptics.success()
-                        createNewChat()
-                        return
-                    }
-                } else if holdActive {
-                    holdActive = false
-                }
                 // Two-stage pull refresh: vertical pull up near the
                 // bottom; horizontal drags never arm it. The progress
                 // ring completes exactly at the arm threshold.
@@ -813,17 +756,6 @@ private struct ChatContentView: View {
             .onEnded { value in
                 defer { resetDrag() }
                 guard !isDrawerOpen else { return }
-                // Fallback for a perfectly still finger that produced
-                // no more change events after the ring completed.
-                let held = Date().timeIntervalSince(dragStartDate)
-                if holdActive, !holdTriggered,
-                   held >= ChatGestures.ringDelay + ChatGestures.holdDuration {
-                    holdTriggered = true
-                    holdActive = false
-                    Haptics.success()
-                    createNewChat()
-                    return
-                }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 // Left swipe opens the drawer; keep clear of the
@@ -865,7 +797,6 @@ private struct ChatContentView: View {
 
     private func resetDrag() {
         dragBegan = false
-        holdActive = false
         pullProgress = 0
         if pullPhase != .refreshing { pullPhase = .idle }
     }
@@ -1563,17 +1494,9 @@ private enum PullRefreshPhase: Equatable {
 }
 
 /// Gesture thresholds for the chat page (points / seconds). One
-/// shared simultaneous drag drives the drawer, the hold ring and the
-/// pull refresh, so every threshold lives here.
+/// shared simultaneous drag drives the drawer and the pull refresh,
+/// so every threshold lives here.
 private enum ChatGestures {
-    /// Delay before the new-chat ring appears. Kept past the context
-    /// menu's own trigger time: opening a message menu cancels this
-    /// drag first, so a message long-press never flashes the ring.
-    static let ringDelay: TimeInterval = 0.6
-    /// Ring duration once visible; release earlier cancels.
-    static let holdDuration: TimeInterval = 1.3
-    /// Total travel the finger may drift before the hold cancels.
-    static let holdMaxTravel: CGFloat = 10
     /// Horizontal travel that opens the thread drawer.
     static let drawerOpenX: CGFloat = 56
     /// The drag must be this much more horizontal than vertical.
