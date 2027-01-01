@@ -46,8 +46,9 @@ struct SettingsView: View {
                             kind: session.currentChannel,
                             address: session.baseURL?.absoluteString ?? "—")
                     }
-                    .padding(.vertical, Theme.spacingXS)
-                    .themeCard()
+                    .padding(Theme.spacingL)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .themeRaisedCard()
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(

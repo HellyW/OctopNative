@@ -9,7 +9,7 @@ struct SettingsRow<Trailing: View>: View {
     var title: String
     var subtitle: String?
     var isMuted: Bool = false
-    @ViewBuilder var trailing: () -> Trailing = { EmptyView() }
+    @ViewBuilder var trailing: () -> Trailing
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -50,5 +50,13 @@ struct SettingsRow<Trailing: View>: View {
                 }
             }
         }
+    }
+}
+
+extension SettingsRow where Trailing == EmptyView {
+    init(icon: String, title: String, subtitle: String? = nil,
+         isMuted: Bool = false) {
+        self.init(icon: icon, title: title, subtitle: subtitle,
+                  isMuted: isMuted, trailing: { EmptyView() })
     }
 }

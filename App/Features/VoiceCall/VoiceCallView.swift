@@ -256,7 +256,7 @@ struct VoiceCallView: View {
         case .live:
             if engine.task?.status == .confirm { return .waitingConfirmation }
             return engine.talkState == .botSpeaking
-                ? .executing(nil) : .idle
+                ? .executing(toolName: nil) : .idle
         case .ended:
             return engine.errorCode == nil ? .done : .error
         }

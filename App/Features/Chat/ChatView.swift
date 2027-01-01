@@ -73,6 +73,10 @@ private struct ChatContentView: View {
     @State private var holdActive = false
     @State private var holdStartDate = Date.distantPast
     @State private var holdTriggered = false
+    /// Global frames of horizontally scrolling Markdown content
+    /// (tables / code blocks). A left swipe starting inside one
+    /// scrolls that content and must not open the drawer.
+    @State private var horizontalScrollRegions: [CGRect] = []
     @FocusState private var composerFocused: Bool
 
     init(
@@ -535,6 +539,9 @@ private struct ChatContentView: View {
             }
             .scrollDismissesKeyboard(.immediately)
             .simultaneousGesture(pageDrag)
+            .onPreferenceChange(HorizontalScrollRegionsKey.self) { regions in
+                horizontalScrollRegions = regions
+            }
             .overlay(alignment: .bottom) {
                 if pullPhase != .idle || pullNotice != nil {
                     PullIndicator(
@@ -722,7 +729,7 @@ private struct ChatContentView: View {
     /// the new-chat ring, pull-down dismisses the keyboard, and a
     /// two-stage pull-up at the bottom syncs history.
     private var pageDrag: some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 if !dragBegan {
                     dragBegan = true
@@ -790,9 +797,17 @@ private struct ChatContentView: View {
                 let dy = value.translation.height
                 // Left swipe opens the drawer; keep clear of the
                 // system edge-pop zone on the leading edge.
+                // Direction lock + region yield: a horizontal drag
+                // that began inside a table / code block belongs to
+                // that content's own scrolling — even at its end it
+                // never opens the drawer (predictable over clever);
+                // the drawer opens from anywhere else, or via the
+                // header menu.
                 if dx < -ChatGestures.drawerOpenX,
                    abs(dx) > abs(dy) * ChatGestures.drawerDominance,
-                   dragStart.x > ChatGestures.edgeGuardX {
+                   dragStart.x > ChatGestures.edgeGuardX,
+                   !horizontalScrollRegions.contains(
+                       where: { $0.contains(dragStart) }) {
                     Haptics.selection()
                     openDrawer()
                     return
