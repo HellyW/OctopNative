@@ -336,9 +336,8 @@ extension ButtonStyle where Self == PressableButtonStyle {
     static var pressable: PressableButtonStyle { PressableButtonStyle() }
 }
 
-/// Primary action: brand fill, white label, continuous 12 pt corners,
-/// 50 pt tall. One filled button per screen; everything else is
-/// secondary/plain.
+/// Primary action: brand fill, capsule, HIG-minimum 44 pt tall. One
+/// filled button per screen; everything else is secondary/plain.
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
@@ -347,12 +346,8 @@ struct PrimaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.body.weight(.semibold))
             .foregroundStyle(Theme.textInverse)
-            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget + 6)
-            .background(
-                Theme.accent,
-                in: RoundedRectangle(
-                    cornerRadius: Theme.radiusField, style: .continuous)
-            )
+            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
+            .background(Theme.accent, in: Capsule())
             .opacity(
                 !isEnabled
                     ? Theme.disabledOpacity
@@ -370,7 +365,9 @@ extension ButtonStyle where Self == PrimaryButtonStyle {
     static var primaryAction: PrimaryButtonStyle { PrimaryButtonStyle() }
 }
 
-/// Secondary action: soft overlay fill, primary label, hairline.
+/// Secondary action: glass capsule (Liquid Glass on iOS 26, material
+/// below), 44 pt — same geometry family as the primary, without the
+/// fill so colour stays reserved for the primary action.
 struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
@@ -379,19 +376,14 @@ struct SecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.body.weight(.medium))
             .foregroundStyle(Theme.textPrimary)
-            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget + 6)
-            .background(
-                configuration.isPressed
-                    ? Theme.overlayPressed : Theme.overlaySubtle,
-                in: RoundedRectangle(
-                    cornerRadius: Theme.radiusField, style: .continuous)
+            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
+            .glassChrome(in: Capsule())
+            .opacity(
+                isEnabled
+                    ? (configuration.isPressed ? 0.75 : 1.0)
+                    : Theme.disabledOpacity
             )
-            .overlay {
-                RoundedRectangle(
-                    cornerRadius: Theme.radiusField, style: .continuous)
-                    .strokeBorder(Theme.borderSubtle, lineWidth: 1)
-            }
-            .opacity(isEnabled ? 1.0 : Theme.disabledOpacity)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
             .animation(
                 Theme.press(reduceMotion: reduceMotion),
                 value: configuration.isPressed
