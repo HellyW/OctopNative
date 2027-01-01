@@ -8,7 +8,16 @@ struct AgentDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    var agent: AgentSummary
+    @State var agent: AgentSummary
+    var onUpdate: ((AgentSummary) -> Void)?
+
+    init(agent: AgentSummary, onUpdate: ((AgentSummary) -> Void)? = nil) {
+        _agent = State(initialValue: agent)
+        self.onUpdate = onUpdate
+        _editingName = State(initialValue: agent.name)
+        _editingDescription = State(initialValue: agent.description ?? "")
+        _editingWelcome = State(initialValue: agent.welcomeMessage ?? "")
+    }
 
     @State private var status: AgentStatus?
     @State private var toolSettings: ToolSettings?
@@ -17,6 +26,11 @@ struct AgentDetailView: View {
     @State private var errorMessage: String?
     @State private var noticeMessage: String?
     @State private var toast: ToastMessage?
+
+    @State private var editingName: String
+    @State private var editingDescription: String
+    @State private var editingWelcome: String
+    @State private var isEditing = false
 
     var body: some View {
         List {
@@ -52,6 +66,45 @@ struct AgentDetailView: View {
                 }
                 if agent.bridge {
                     LabeledContent("来源", value: "云协作")
+                }
+                if isEditing {
+                    HStack {
+                        Spacer()
+                        Button("完成") { isEditing = false }
+                            .font(Typography.caption.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                        Spacer()
+                    }
+                } else {
+                    Button("编辑信息") { isEditing = true }
+                        .font(Typography.caption.weight(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
+                }
+            }
+
+            if isEditing {
+                Section("编辑信息") {
+                    TextField("姓名", text: $editingName)
+                        .font(Typography.body)
+                        .foregroundStyle(Theme.textPrimary)
+                        .disableAutocorrection(true)
+                    TextField("描述", text: $editingDescription)
+                        .font(Typography.body)
+                        .foregroundStyle(Theme.textPrimary)
+                        .disableAutocorrection(true)
+                    TextField("欢迎语", text: $editingWelcome)
+                        .font(Typography.body)
+                        .foregroundStyle(Theme.textPrimary)
+                        .disableAutocorrection(true)
+                    Button {
+                        Task { await saveExpertInfo() }
+                    } label: {
+                        Text("保存")
+                            .font(Typography.heading)
+                            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
+                    }
+                    .buttonStyle(.primaryAction)
                 }
             }
 
@@ -299,6 +352,37 @@ struct AgentDetailView: View {
         else { return }
         settings.toggles[index].enabled = value
         toolSettings = settings
+    }
+
+private func saveExpertInfo() async {
+        guard let api = session.api else { return }
+        do {
+            struct Body: Encodable {
+                let name: String
+                let description: String?
+                let welcome_message: String?
+                enum CodingKeys: String, CodingKey {
+                    case name
+                    case description
+                    case welcome_message
+                }
+            }
+            let body = Body(
+                name: editingName.trimmingCharacters(in: .whitespacesAndNewlines),
+                description: editingDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : editingDescription.trimmingCharacters(in: .whitespacesAndNewlines),
+                welcome_message: editingWelcome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : editingWelcome.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            let updated: AgentSummary = try await api.send(method: "PATCH", path: agentPath, body: body)
+            agent = updated
+            isEditing = false
+            Haptics.success()
+            toast = .success("专家信息已更新")
+            onUpdate?(updated)
+        } catch let error as APIError {
+            errorMessage = error.displayMessage
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func markRead() async {

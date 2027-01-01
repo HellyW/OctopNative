@@ -262,12 +262,19 @@ private struct ChatContentView: View {
         }
         .sheet(isPresented: $showingDetail) {
             NavigationStack {
-                AgentDetailView(agent: agent)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("关闭") { showingDetail = false }
-                        }
+                AgentDetailView(
+                    agent: agent,
+                    onUpdate: { updated in
+                        // The sheet's edits must reach the chat header,
+                        // so the agent value is replaced in place.
+                        agent = updated
                     }
+                )
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("关闭") { showingDetail = false }
+                    }
+                }
             }
             .environmentObject(session)
         }
@@ -383,11 +390,11 @@ private struct ChatContentView: View {
                 .buttonStyle(.pressable)
                 .accessibilityLabel("语音通话")
 
-                // "更多" — Muse's third bar item. Opens the same
-                // model & mode sheet the options chip uses.
+                // "更多" — Muse's third bar item. Opens the expert
+                // detail sheet (edit expert info).
                 Button {
                     Haptics.selection()
-                    showingOptions = true
+                    showingDetail = true
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(Typography.symbol(Typography.body))
@@ -400,7 +407,7 @@ private struct ChatContentView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
-                .accessibilityLabel("更多")
+                .accessibilityLabel("专家详情")
             }
         }
         .padding(.horizontal, Theme.spacingS)
@@ -1109,25 +1116,6 @@ private struct ChatContentView: View {
         VStack(spacing: Theme.spacingS) {
             quickActionsBar
             HStack(spacing: Theme.spacingS) {
-                Button {
-                    showingOptions = true
-                } label: {
-                    Label(optionsChipText, systemImage: "slider.horizontal.3")
-                        .font(Typography.caption.weight(.medium))
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(1)
-                        .padding(.horizontal, Theme.spacingM)
-                        .padding(.vertical, Theme.spacingS)
-                        .background(Theme.overlaySubtle, in: Capsule())
-                        .overlay {
-                            Capsule().strokeBorder(
-                                Theme.borderSubtle, lineWidth: 1)
-                        }
-                        .frame(minHeight: Theme.minTouchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("模型与模式")
                 Spacer()
                 if dictation.isBusy || dictation.statusText != nil {
                     dictationIndicator
@@ -1423,19 +1411,6 @@ private struct ChatContentView: View {
     private var elapsedText: String {
         let total = Int(dictation.elapsed)
         return String(format: "%d:%02d", total / 60, total % 60)
-    }
-
-    private var optionsChipText: String {
-        let modeText: String
-        switch viewModel.conversationMode {
-        case "ask": modeText = "问答"
-        case "plan": modeText = "计划"
-        default: modeText = "执行"
-        }
-        if viewModel.modelPickerAvailable {
-            return viewModel.selectedModelName + " · " + modeText
-        }
-        return modeText
     }
 
     private var canSendDraft: Bool {
