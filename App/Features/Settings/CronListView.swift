@@ -149,6 +149,7 @@ struct CronListView: View {
                     showingCreate = true
                 } label: {
                     Image(systemName: "plus")
+                        .font(Typography.symbol(Typography.body))
                 }
                 .disabled(selectedAgentId == nil)
                 .accessibilityLabel("新建定时任务")
@@ -204,6 +205,7 @@ struct CronListView: View {
                 Task { await runNow(job) }
             } label: {
                 Image(systemName: "play.circle")
+                    .font(Typography.symbol(Typography.body))
                     .foregroundStyle(Theme.accent)
                     .minTouchTarget()
             }

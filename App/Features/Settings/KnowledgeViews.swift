@@ -128,6 +128,7 @@ struct KnowledgeListView: View {
                         showingCreate = true
                     } label: {
                         Image(systemName: "plus")
+                        .font(Typography.symbol(Typography.body))
                     }
                     .accessibilityLabel("新建知识库")
                 }
@@ -396,6 +397,7 @@ struct KnowledgeDocumentsView: View {
                         }
                     } label: {
                         Image(systemName: "plus")
+                        .font(Typography.symbol(Typography.body))
                     }
                     .accessibilityLabel("添加文档")
                 }
@@ -445,6 +447,7 @@ struct KnowledgeDocumentsView: View {
     private func documentLabel(_ document: KnowledgeDocument) -> some View {
         HStack(spacing: Theme.spacingM) {
             Image(systemName: document.isDir ? "folder.fill" : "doc.text")
+                .font(Typography.symbol(Typography.secondary))
                 .foregroundStyle(document.isDir ? Theme.accent : Theme.textSecondary)
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 Text(document.filename).lineLimit(1)

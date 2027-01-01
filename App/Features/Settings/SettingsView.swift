@@ -118,7 +118,7 @@ struct SettingsView: View {
                     capabilityLink(.voice, systemImage: "waveform") {
                         VoiceSettingsView()
                     }
-                    settingsLink("语音通话", systemImage: "phone.fill") {
+                    settingsLink("语音通话", systemImage: "phone") {
                         VoiceCallSettingsView()
                     }
                     connectAppsLink

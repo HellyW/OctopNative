@@ -222,6 +222,7 @@ struct VoiceCallSettingsView: View {
                         Spacer()
                         if voice.id == prefs.voice {
                             Image(systemName: "checkmark")
+                                .font(Typography.symbol(Typography.body))
                                 .foregroundStyle(Theme.accent)
                                 .transition(
                                     .scale.combined(with: .opacity))

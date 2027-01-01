@@ -85,6 +85,7 @@ struct ThreadListView: View {
                         Task { await createThread() }
                     } label: {
                         Image(systemName: "square.and.pencil")
+                            .font(Typography.symbol(Typography.body))
                     }
                     .accessibilityLabel("新建对话")
                 }
@@ -122,6 +123,7 @@ struct ThreadListView: View {
             UnreadBadge(count: thread.unreadCount)
             if thread.threadId == currentThreadId {
                 Image(systemName: "checkmark")
+                    .font(Typography.symbol(Typography.body))
                     .foregroundStyle(Theme.accent)
             }
         }

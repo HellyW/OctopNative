@@ -112,6 +112,7 @@ struct MessageRow: View {
                     onResend()
                 } label: {
                     Image(systemName: "exclamationmark.circle.fill")
+                        .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.destructive)
                         .minTouchTarget()
                 }

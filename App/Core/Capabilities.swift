@@ -117,7 +117,7 @@ struct UnsupportedCapabilityView: View {
     var body: some View {
         VStack(spacing: Theme.spacingM) {
             Image(systemName: "arrow.up.circle")
-                .font(.largeTitle)
+                .font(Typography.symbol(.largeTitle))
                 .foregroundStyle(Theme.textTertiary)
             Text(capability.title)
                 .font(Typography.heading)

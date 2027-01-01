@@ -113,6 +113,7 @@ struct HitlCardView: View {
                     HStack(spacing: Theme.spacingS) {
                         Image(systemName: isSelected(option.label, index: index)
                               ? "checkmark.circle.fill" : "circle")
+                            .font(Typography.symbol(Typography.secondary))
                             .foregroundStyle(isSelected(option.label, index: index)
                                              ? Theme.accent : Theme.textTertiary)
                         VStack(alignment: .leading, spacing: 2) {

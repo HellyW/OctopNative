@@ -64,6 +64,7 @@ struct AttachmentView: View {
                             ProgressView()
                         } else {
                             Image(systemName: "photo")
+                                .font(Typography.symbol(Typography.secondary))
                                 .foregroundStyle(Theme.textSecondary)
                         }
                     }
@@ -91,6 +92,8 @@ struct AttachmentView: View {
         } label: {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: Self.iconName(for: attachment.kind))
+                    .font(Typography.symbol(Typography.secondary))
+                    .foregroundStyle(Theme.textSecondary)
                 Text(attachment.filename)
                     .font(Typography.caption)
                     .lineLimit(1)

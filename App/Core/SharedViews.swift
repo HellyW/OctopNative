@@ -36,7 +36,7 @@ struct EmptyStateView: View {
                     .fill(Theme.overlaySubtle)
                     .frame(width: 76, height: 76)
                 Image(systemName: systemImage)
-                    .font(.largeTitle)
+                    .font(Typography.symbol(.largeTitle))
                     .foregroundStyle(Theme.textTertiary)
             }
             .padding(.bottom, Theme.spacingXS)

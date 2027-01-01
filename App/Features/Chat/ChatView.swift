@@ -362,7 +362,6 @@ private struct ChatContentView: View {
                     Image(systemName: "chevron.left")
                         .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.textSecondary)
-                        .fontWeight(.light)
                         .frame(
                             width: Theme.minTouchTarget,
                             height: Theme.minTouchTarget
@@ -383,7 +382,6 @@ private struct ChatContentView: View {
                     Image(systemName: "phone")
                         .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.textSecondary)
-                        .fontWeight(.light)
                         .frame(
                             width: Theme.minTouchTarget,
                             height: Theme.minTouchTarget
@@ -402,7 +400,6 @@ private struct ChatContentView: View {
                     Image(systemName: "ellipsis")
                         .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.textSecondary)
-                        .fontWeight(.light)
                         .frame(
                             width: Theme.minTouchTarget,
                             height: Theme.minTouchTarget
@@ -1039,6 +1036,8 @@ private struct ChatContentView: View {
                     )
             } else {
                 Image(systemName: "doc")
+                    .font(Typography.symbol(Typography.secondary))
+                    .foregroundStyle(Theme.textSecondary)
                     .frame(width: 40, height: 40)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -1071,6 +1070,7 @@ private struct ChatContentView: View {
                 removePending(pending)
             } label: {
                 Image(systemName: "xmark.circle.fill")
+                    .font(Typography.symbol(Typography.secondary))
                     .foregroundStyle(Theme.textSecondary)
                     .minTouchTarget()
             }

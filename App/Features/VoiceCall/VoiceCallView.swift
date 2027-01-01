@@ -363,6 +363,7 @@ struct VoiceCallView: View {
         VStack(alignment: .leading, spacing: Theme.spacingS) {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: taskIcon(task.status))
+                    .font(Typography.symbol(Typography.secondary))
                     .foregroundStyle(taskColor(task.status))
                     .contentTransition(.symbolEffect(.replace))
                 Text(task.title)
@@ -570,6 +571,7 @@ struct VoiceCallView: View {
                         Spacer()
                         if voice.id == engine.voiceId {
                             Image(systemName: "checkmark")
+                                .font(Typography.symbol(Typography.body))
                                 .foregroundStyle(Theme.accent)
                                 .transition(
                                     .scale.combined(with: .opacity))

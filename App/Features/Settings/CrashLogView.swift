@@ -83,6 +83,7 @@ struct CrashLogView: View {
     private func recordRow(_ record: CrashRecord) -> some View {
         HStack(spacing: Theme.spacingM) {
             Image(systemName: record.kind.icon)
+                .font(Typography.symbol(Typography.secondary))
                 .foregroundStyle(tint(of: record.kind))
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: Theme.spacingXS) {

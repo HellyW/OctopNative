@@ -112,6 +112,7 @@ struct VoiceSettingsView: View {
                 Spacer()
                 if selected {
                     Image(systemName: "checkmark")
+                        .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.accent)
                         .transition(.scale.combined(with: .opacity))
                 }
