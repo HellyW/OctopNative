@@ -10,7 +10,9 @@ struct TypingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation) { context in
+        // Paused under Reduce Motion: the static dots skip per-frame
+        // timeline ticks entirely.
+        TimelineView(.animation(paused: reduceMotion)) { context in
             let now = context.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { index in

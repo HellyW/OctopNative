@@ -489,7 +489,7 @@ private struct ChatContentView: View {
                                 agentId: agent.agentId,
                                 agentName: agent.name,
                                 showAgentName: previous == nil
-                                    || !(previous?.isUser ?? true),
+                                    || (previous?.isUser ?? false),
                                 isSpeaking: ttsPlayer.isSpeaking
                                     && ttsPlayer.speakingMessageId == message.id,
                                 onResend: { viewModel.resend(messageId: message.id) },

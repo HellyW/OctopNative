@@ -546,7 +546,7 @@ struct VoiceCallView: View {
         }
         .buttonStyle(.pressable)
         .disabled(engine.phase == .ended)
-        .opacity(engine.phase == .ended ? 0.4 : 1)
+        .opacity(engine.phase == .ended ? Theme.disabledOpacity : 1)
         .animation(
             Theme.quick(reduceMotion: reduceMotion), value: engine.phase)
     }

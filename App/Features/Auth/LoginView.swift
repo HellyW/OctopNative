@@ -618,7 +618,11 @@ struct LoginView: View {
             errorMessage = "两个通道都无法连接，请检查地址或网络"
             return
         }
-        let selectedURL = decision == .intranet ? intranetURL! : extranetURL!
+        guard let selectedURL = decision == .intranet ? intranetURL : extranetURL else {
+            Haptics.error()
+            errorMessage = "选中的通道缺少地址"
+            return
+        }
         do {
             // 登录准入沿用 checkServer：SETUP_REQUIRED 照旧拒绝；顺带
             // 取验证码配置。探测按钮的「可达但未初始化」是另一个语义。

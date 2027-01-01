@@ -37,7 +37,7 @@ struct SkeletonListRow: View {
                     SkeletonBlock(width: avatarSize, height: avatarSize)
                     VStack(alignment: .leading, spacing: Theme.spacingS) {
                         SkeletonBlock(height: 14, width: 160)
-                        SkeletonBlock(height: 12, width: 230, radius: 6)
+                        SkeletonBlock(height: 12, width: 230)
                     }
                     Spacer(minLength: 0)
                 }

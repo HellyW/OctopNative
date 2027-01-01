@@ -9,7 +9,7 @@ struct SettingsRow<Trailing: View>: View {
     var title: String
     var subtitle: String?
     var isMuted: Bool = false
-    @ViewBuilder var trailing: () -> Trailing
+    @ViewBuilder var trailing: () -> Trailing = { EmptyView() }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 

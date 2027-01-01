@@ -35,6 +35,13 @@ struct FormTextField: View {
             }
             field
                 .focused(isFocused ?? $internalFocus)
+                // Environment-driven traits sit on the shared chain so
+                // the secure branch keeps keyboard/content behaviour
+                // (e.g. .password autofill) identical to the plain one.
+                .keyboardType(keyboard)
+                .textContentType(contentType)
+                .textInputAutocapitalization(autocapitalization)
+                .autocorrectionDisabled()
                 .padding(.horizontal, Theme.spacingM)
                 .frame(minHeight: Theme.minTouchTarget + 6)
                 .background(
@@ -68,10 +75,6 @@ struct FormTextField: View {
                 .onSubmit { onSubmit?() }
         } else {
             TextField(placeholder, text: $text)
-                .keyboardType(keyboard)
-                .textContentType(contentType)
-                .textInputAutocapitalization(autocapitalization)
-                .autocorrectionDisabled()
                 .submitLabel(submitLabel)
                 .onSubmit { onSubmit?() }
         }
