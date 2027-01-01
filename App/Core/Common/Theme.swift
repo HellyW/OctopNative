@@ -159,7 +159,7 @@ enum Theme {
         reduceMotion ? .easeOut(duration: 0.12) : .easeIn(duration: 0.2)
     }
 
-    static func standard(reduceMotion: Bool) -> Animation? {
+    static func standard(reduceMotion: Bool) -> Animation {
         reduceMotion
             ? .easeOut(duration: 0.12)
             : .spring(response: 0.35, dampingFraction: 0.85)
