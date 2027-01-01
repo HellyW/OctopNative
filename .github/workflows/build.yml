@@ -19,9 +19,17 @@ env:
 jobs:
   build:
     name: Test and unsigned IPA
-    runs-on: macos-15-intel
+    # arm64 image: the frozen macos-15-intel image caps at an Xcode
+    # too old for the iOS 26 SDK (glassEffect), which the app needs.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode*.app | sort -t_ -k2 -V | tail -1)
+          echo "Selecting $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
       - name: Decode binary assets
         run: sh scripts/decode-assets.sh
       - name: Install XcodeGen
