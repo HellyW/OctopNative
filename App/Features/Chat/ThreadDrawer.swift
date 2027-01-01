@@ -48,6 +48,7 @@ struct ThreadDrawerRow: View {
             in: RoundedRectangle(cornerRadius: Theme.radiusControl, style: .continuous)
         )
         .contentShape(Rectangle())
+        .animation(.none, value: isCurrent)
     }
 }
 
@@ -108,12 +109,12 @@ struct ThreadDrawer: View {
         .offset(x: isPresented ? effectiveOffset : 340)
         .animation(
             dragOffset == 0
-                ? Theme.standard(reduceMotion: reduceMotion)
+                ? Theme.standard(reduceMotion: reduceMotion).speed(1.15)
                 : nil,
             value: isPresented
         )
         .animation(
-            Theme.standard(reduceMotion: reduceMotion),
+            Theme.standard(reduceMotion: reduceMotion).speed(1.15),
             value: threads.map(\.id)
         )
     }
@@ -216,11 +217,12 @@ struct ThreadDrawer: View {
             }
             .onEnded { value in
                 let commit = value.translation.width > 120
-                    || value.velocity.width > 700
+                    || abs(value.velocity.width) > 900
                 if commit {
+                    Haptics.success()
                     onClose()
                 }
-                withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
+                withAnimation(Theme.standard(reduceMotion: reduceMotion).speed(1.2)) {
                     dragOffset = 0
                 }
             }
