@@ -935,8 +935,8 @@ private struct ChatContentView: View {
 
     // MARK: - Composer quick actions
 
-    /// Shown only on an empty draft: one tap fills the draft and
-    /// focuses the field. "新对话" creates a fresh thread directly.
+    /// Shown only on an empty draft: one tap fires a slash command
+    /// straight into the conversation. "新对话" creates a fresh thread.
     private var quickActionsBar: some View {
         Group {
             if draft.isEmpty && viewModel.pendingAttachments.isEmpty {
@@ -998,11 +998,10 @@ private struct ChatContentView: View {
     }
 
     private func applyQuickAction(_ action: ComposerQuickAction) {
-        // The filled text is just a draft — the user edits and sends
-        // it through the ordinary `user_turn`; no server contract
-        // changes.
-        draft = action.draftText
-        composerFocused = true
+        // Composer chips are direct commands now: they fire the
+        // instruction straight through `user_turn` rather than filling
+        // draft text for the user to edit.
+        viewModel.send(text: action.command)
     }
 
     private var pendingAttachmentStrip: some View {

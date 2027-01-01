@@ -270,14 +270,12 @@ struct NewChatHoldRing: View {
     }
 }
 
-/// Composer quick actions: one tap fills the draft with a ready-made
-/// instruction. Client-side convenience only — the text travels in
-/// the ordinary `user_turn`, no new endpoint, and the user can edit
-/// the filled draft before sending.
+/// Composer quick actions: one tap fires a slash command straight
+/// through the ordinary `user_turn` — no draft editing step, no new
+/// endpoint. The command text lands in the transcript verbatim so
+/// the request and its effect stay auditable.
 enum ComposerQuickAction: CaseIterable, Hashable {
-    /// Ask the expert to fold the long thread into a brief the next
-    /// turn can carry — the closest thing to "compact context" the
-    /// official contract offers, with zero server changes.
+    /// Fold the long thread into a brief the next turn can carry.
     case compactContext
     /// Continue the current task.
     case continueTask
@@ -300,14 +298,11 @@ enum ComposerQuickAction: CaseIterable, Hashable {
         }
     }
 
-    var draftText: String {
+    var command: String {
         switch self {
-        case .compactContext:
-            return "请把本轮对话压缩成一份简明上下文：保留关键结论、未完成事项和我提出的约束，去掉中间过程，控制在 300 字以内，然后我们继续。"
-        case .continueTask:
-            return "继续。"
-        case .summarize:
-            return "请用几句话总结我们目前的对话进展和下一步。"
+        case .compactContext: return "/compact"
+        case .continueTask: return "/continue"
+        case .summarize: return "/summary"
         }
     }
 }
