@@ -182,16 +182,12 @@ struct MessageRow: View {
             }
         }
         .offset(x: queueSwipeOffset)
-        .gesture(queuedSwipeIfAny)
+        .gesture(queuedSwipe, including: message.isQueued ? .all : .none)
     }
 
-    /// Only queued bubbles carry the swipe gesture — a plain scroll
-    /// starting on any other user bubble must stay with the list.
-    @GestureBuilder private var queuedSwipeIfAny: some Gesture {
-        if message.isQueued {
-            queuedSwipe
-        }
-    }
+    // Only queued bubbles carry the swipe gesture (including: .none
+    // otherwise) — a plain scroll starting on any other user bubble
+    // must stay with the list.
 
     /// Left-swipe a queued bubble to cancel it: the bubble tracks the
     /// finger, and past the threshold the release shatters it into
