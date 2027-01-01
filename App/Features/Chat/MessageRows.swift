@@ -106,8 +106,10 @@ struct MessageRow: View {
             }
             VStack(alignment: .trailing, spacing: Theme.spacingS) {
                 if !message.text.isEmpty {
-                    // User bubble: uniform 20 pt continuous corners, soft
-                    // accent wash, ink text, 14×10 insets, reading leading.
+                    // User bubble: uniform 20 pt continuous corners on a
+                    // neutral light-grey wash — the brand accent is
+                    // reserved for the send key, links and status dots
+                    // (Muse restraint), so the bubble stays quiet.
                     // No bubble tail — a small corner "pointing" at the
                     // sender is the dated look; modern chat (Kimi /
                     // ChatGPT / WeChat 8.x) rounds every corner.
@@ -118,7 +120,7 @@ struct MessageRow: View {
                         .padding(.horizontal, Theme.bubblePaddingH)
                         .padding(.vertical, Theme.bubblePaddingV)
                         .background(
-                            Theme.accentSoft,
+                            Theme.overlaySubtle,
                             in: RoundedRectangle(
                                 cornerRadius: Theme.radiusBubble,
                                 style: .continuous
@@ -196,7 +198,14 @@ struct MessageRow: View {
                 ToolCallRow(tool: tool)
             }
             if !message.text.isEmpty {
+                // Streaming: a blinking caret rides the text's own
+                // baseline flow (MarkdownText, not Text) — it appends
+                // inline under the last rendered block so the eye
+                // tracks where the reply is growing.
                 MarkdownText(text: message.text)
+                if message.isStreaming {
+                    StreamingCaret()
+                }
             }
             ForEach(message.attachments) { attachment in
                 AttachmentView(agentId: agentId, attachment: attachment)
@@ -355,5 +364,34 @@ struct PullIndicator: View {
             Capsule().strokeBorder(Theme.borderSubtle, lineWidth: 1)
         }
         .cardShadow()
+    }
+}
+
+/// Blinking caret that follows the streamed reply — the "text is
+/// still arriving" affordance. Static (half-opacity) under Reduce
+/// Motion; hidden from VoiceOver (the streaming state itself is
+/// announced by the typing placeholder).
+struct StreamingCaret: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = true
+
+    var body: some View {
+        Capsule()
+            .fill(Theme.textPrimary)
+            .frame(width: 2, height: 18)
+            .opacity(visible ? 1 : 0)
+            .onAppear { restart() }
+            .accessibilityHidden(true)
+    }
+
+    private func restart() {
+        visible = true
+        guard !reduceMotion else { return }
+        withAnimation(
+            .easeInOut(duration: 0.55)
+                .repeatForever(autoreverses: true)
+        ) {
+            visible = false
+        }
     }
 }

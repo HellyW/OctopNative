@@ -1190,6 +1190,7 @@ private struct ChatContentView: View {
                     .strokeBorder(Theme.borderSubtle, lineWidth: 1)
             }
             .cardShadow()
+            composerHint
         }
         .padding(.horizontal, Theme.spacingL)
         .padding(.bottom, Theme.spacingS)
@@ -1202,6 +1203,15 @@ private struct ChatContentView: View {
             Theme.quick(reduceMotion: reduceMotion),
             value: viewModel.isBusy
         )
+    }
+
+    /// The one-line hint under the composer: micro size, tertiary
+    /// colour — present but never competing with the field.
+    private var composerHint: some View {
+        Text("内容由 AI 生成，请注意甄别")
+            .font(Typography.micro)
+            .foregroundStyle(Theme.textTertiary)
+            .frame(maxWidth: .infinity)
     }
 
     /// The grey capsule the text sits in (WeChat's single input
@@ -1243,7 +1253,10 @@ private struct ChatContentView: View {
             } else {
                 TextField("发消息", text: $draft, axis: .vertical)
                     .focused($composerFocused)
-                    .lineLimit(1...5)
+                    // Grows with content up to roughly a third of the
+                    // screen (~8 body lines), then scrolls inside the
+                    // field — Muse's long-draft behaviour.
+                    .lineLimit(1...8)
                     .font(Typography.body)
                     .padding(.horizontal, Theme.spacingM)
                     .padding(.vertical, Theme.composerFieldPaddingV)
