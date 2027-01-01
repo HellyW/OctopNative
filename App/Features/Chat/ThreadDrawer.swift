@@ -13,7 +13,7 @@ struct ThreadDrawerRow: View {
                 HStack(spacing: Theme.spacingS) {
                     if thread.pinned {
                         Image(systemName: "pin.fill")
-                            .font(Typography.micro)
+                            .font(Typography.symbol(Typography.micro))
                             .foregroundStyle(Theme.textTertiary)
                     }
                     Text(thread.displayTitle)
@@ -180,7 +180,7 @@ struct ThreadDrawer: View {
         } label: {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: "plus.circle.fill")
-                    .font(Typography.body)
+                    .font(Typography.symbol(Typography.body))
                     .foregroundStyle(Theme.accent)
                 Text("新建对话")
                     .font(Typography.secondary.weight(.medium))
@@ -245,7 +245,7 @@ struct NewChatHoldRing: View {
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 2) {
                 Image(systemName: "plus.message")
-                    .font(.body.weight(.semibold))
+                    .font(Typography.symbol(Typography.body))
                     .foregroundStyle(Theme.accent)
                 Text("新会话")
                     .font(Typography.micro)

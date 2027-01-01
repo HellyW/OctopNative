@@ -567,7 +567,7 @@ struct ConversationRow: View {
                         .lineLimit(1)
                     if summary.pinned {
                         Image(systemName: "pin.fill")
-                            .font(Typography.micro)
+                            .font(Typography.symbol(Typography.micro))
                             .foregroundStyle(Theme.textTertiary)
                             .transition(.scale.combined(with: .opacity))
                             .accessibilityLabel("已置顶")

@@ -384,7 +384,7 @@ struct SettingsIconTile: View {
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.footnote.weight(.medium))
+            .font(Typography.symbol(Typography.caption))
             .foregroundStyle(isMuted ? Theme.textTertiary : Theme.accent)
             .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
             .background(

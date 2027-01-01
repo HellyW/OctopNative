@@ -23,7 +23,7 @@ struct HitlCardView: View {
         VStack(alignment: .leading, spacing: Theme.spacingM) {
             HStack(spacing: Theme.spacingS) {
                 Image(systemName: isQuestionCard ? "questionmark.circle.fill" : "hand.raised.fill")
-                    .font(.body.weight(.medium))
+                    .font(Typography.symbol(Typography.body))
                     .foregroundStyle(Theme.warning)
                     .frame(width: Theme.settingsIcon, height: Theme.settingsIcon)
                     .background(Theme.warningBackground, in: Circle())

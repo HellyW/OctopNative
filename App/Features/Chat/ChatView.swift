@@ -343,7 +343,7 @@ private struct ChatContentView: View {
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
+                        .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.textPrimary)
                         .frame(
                             width: Theme.minTouchTarget,
@@ -363,7 +363,7 @@ private struct ChatContentView: View {
                     showingCall = true
                 } label: {
                     Image(systemName: "phone.fill")
-                        .font(.body.weight(.semibold))
+                        .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.textPrimary)
                         .frame(
                             width: Theme.minTouchTarget,
@@ -1111,7 +1111,7 @@ private struct ChatContentView: View {
                     }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.body.weight(.medium))
+                        .font(Typography.symbol(Typography.body))
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 36, height: Theme.minTouchTarget)
                         .contentShape(Rectangle())
@@ -1139,7 +1139,7 @@ private struct ChatContentView: View {
                 } label: {
                     Image(systemName: dictation.isRecording
                           ? "stop.fill" : "mic")
-                        .font(.body.weight(.medium))
+                        .font(Typography.symbol(Typography.body))
                         .foregroundStyle(
                             dictation.isRecording
                                 ? Theme.destructive : Theme.textSecondary)
@@ -1277,7 +1277,7 @@ private struct ChatContentView: View {
                         .tint(Theme.textPrimary)
                 } else {
                     Image(systemName: "stop.fill")
-                        .font(Typography.caption.weight(.bold))
+                        .font(Typography.symbol(Typography.caption))
                         .foregroundStyle(Theme.textPrimary)
                 }
             }
@@ -1306,7 +1306,7 @@ private struct ChatContentView: View {
             viewModel.send(text: text)
         } label: {
             Image(systemName: "arrow.up")
-                .font(.body.weight(.bold))
+                .font(Typography.symbol(Typography.body))
                 .foregroundStyle(
                     canSendDraft ? Theme.textInverse : Theme.textPlaceholder)
                 .frame(width: 32, height: 32)
@@ -1498,7 +1498,7 @@ private struct ChatOptionsView: View {
             Spacer()
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
+                    .font(Typography.symbol(Typography.body))
                     .foregroundStyle(Theme.accent)
             }
         }

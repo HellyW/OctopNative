@@ -173,7 +173,7 @@ struct MessageRow: View {
                             .foregroundStyle(Theme.textSecondary)
                         Spacer(minLength: Theme.spacingS)
                         Image(systemName: "chevron.down")
-                            .font(Typography.micro.weight(.semibold))
+                            .font(Typography.symbol(Typography.micro))
                             .foregroundStyle(Theme.textTertiary)
                             .rotationEffect(.degrees(reasoningExpanded ? 180 : 0))
                     }
@@ -272,7 +272,7 @@ struct ToolCallRow: View {
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 HStack(spacing: Theme.spacingS) {
                     Image(systemName: tool.isFinished ? "checkmark.circle" : "wrench.and.screwdriver")
-                        .font(Typography.secondary)
+                        .font(Typography.symbol(Typography.secondary))
                         .foregroundStyle(
                             tool.isError ? Theme.destructive : Theme.textSecondary
                         )

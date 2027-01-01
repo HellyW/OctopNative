@@ -40,7 +40,7 @@ private struct ToastModifier: ViewModifier {
             if let message {
                 HStack(spacing: Theme.spacingS) {
                     Image(systemName: message.icon)
-                        .font(Typography.caption.weight(.semibold))
+                        .font(Typography.symbol(Typography.caption))
                         .foregroundStyle(iconColor)
                     Text(message.text)
                         .font(Typography.caption)

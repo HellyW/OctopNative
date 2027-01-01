@@ -492,7 +492,7 @@ struct VoiceCallView: View {
                 dismiss()
             } label: {
                 Image(systemName: "phone.down.fill")
-                    .font(Typography.title)
+                    .font(Typography.symbol(Typography.title))
                     .foregroundStyle(Theme.textInverse)
                     .frame(width: 72, height: 72)
                     .background(Circle().fill(Theme.destructive))
@@ -513,7 +513,7 @@ struct VoiceCallView: View {
         Button(action: action) {
             VStack(spacing: Theme.spacingS) {
                 Image(systemName: systemImage)
-                    .font(Typography.title)
+                    .font(Typography.symbol(Typography.title))
                     .foregroundStyle(isOn ? Theme.textInverse : Theme.textPrimary)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 56, height: 56)

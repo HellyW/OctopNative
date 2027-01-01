@@ -34,4 +34,13 @@ enum Typography {
         default: return .headline
         }
     }
+
+    /// SF Symbol glyph tier: one uniform weight (medium) over the
+    /// ramp's point size — icon state is expressed through colour and
+    /// fill variants, never heavier strokes, so chrome reads cut from
+    /// a single die. Glyphs inside a Label ride the label's text style
+    /// instead (exempt by definition).
+    static func symbol(_ tier: Font) -> Font {
+        tier.weight(.medium)
+    }
 }

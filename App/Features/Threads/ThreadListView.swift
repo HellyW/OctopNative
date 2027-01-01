@@ -85,7 +85,7 @@ struct ThreadListView: View {
                 HStack(spacing: Theme.spacingS) {
                     if thread.pinned {
                         Image(systemName: "pin.fill")
-                            .font(Typography.micro)
+                            .font(Typography.symbol(Typography.micro))
                             .foregroundStyle(Theme.warning)
                     }
                     Text(thread.displayTitle)

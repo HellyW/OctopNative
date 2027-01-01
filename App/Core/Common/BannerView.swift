@@ -48,7 +48,7 @@ struct InfoBanner<Actions: View>: View {
             case .inline:
                 HStack(alignment: .center, spacing: Theme.spacingS) {
                     Image(systemName: icon)
-                        .font(Typography.caption.weight(.semibold))
+                        .font(Typography.symbol(Typography.caption))
                         .foregroundStyle(iconColor)
                     Text(text)
                         .font(Typography.caption)
@@ -60,7 +60,7 @@ struct InfoBanner<Actions: View>: View {
                 VStack(alignment: .leading, spacing: Theme.spacingS) {
                     HStack(alignment: .top, spacing: Theme.spacingS) {
                         Image(systemName: icon)
-                            .font(Typography.caption.weight(.semibold))
+                            .font(Typography.symbol(Typography.caption))
                             .foregroundStyle(iconColor)
                         Text(text)
                             .font(Typography.caption)

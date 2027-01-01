@@ -312,7 +312,7 @@ private struct ImageViewerView: View {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.title2)
+                            .font(Typography.symbol(Typography.title))
                             .foregroundStyle(Theme.textInverse)
                             .minTouchTarget()
                     }
