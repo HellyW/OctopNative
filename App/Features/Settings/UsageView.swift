@@ -66,17 +66,13 @@ struct UsageView: View {
                 }
             } else if let summary {
                 Section("总览") {
-                    LabeledContent("总 Token", value: Self.number(summary.totalTokens))
-                    LabeledContent("输入", value: Self.number(summary.inputTokens))
-                    LabeledContent("输出", value: Self.number(summary.outputTokens))
-                    LabeledContent("思考", value: Self.number(summary.reasoningTokens))
-                    LabeledContent("缓存命中", value: "\(summary.cacheHitPercent)%")
-                    LabeledContent("模型调用", value: Self.number(summary.modelCalls))
-                    LabeledContent("对话轮次", value: Self.number(summary.turns))
-                    LabeledContent(
-                        "平均每轮",
-                        value: Self.number(Int(summary.avgPerTurn.rounded()))
-                    )
+                    statCards(summary)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(
+                            top: Theme.spacingXS,
+                            leading: Theme.screenMargin,
+                            bottom: Theme.spacingXS,
+                            trailing: Theme.screenMargin))
                 }
                 if !summary.buckets.isEmpty {
                     Section("明细") {
@@ -96,6 +92,7 @@ struct UsageView: View {
                                 }
                                 Spacer()
                                 Text(Self.number(bucket.totalTokens))
+                                    .font(Typography.secondary)
                                     .foregroundStyle(Theme.textSecondary)
                                     .monospacedDigit()
                             }
@@ -137,6 +134,51 @@ struct UsageView: View {
             ?? String(value)
     }
 
+    // MARK: - Stat cards
+
+    /// Linear-style stat cards: the number is the content. Two
+    /// columns at regular sizes; a single column once accessibility
+    /// text sizes would squeeze the digits.
+    private func statCards(_ summary: UsageSummary) -> some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: Theme.spacingS) {
+                    ForEach(usageStats(summary), id: \.label) { stat in
+                        UsageStatCard(value: stat.value, label: stat.label)
+                    }
+                }
+            } else {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: Theme.spacingM),
+                        GridItem(.flexible()),
+                    ],
+                    spacing: Theme.spacingM
+                ) {
+                    ForEach(usageStats(summary), id: \.label) { stat in
+                        UsageStatCard(value: stat.value, label: stat.label)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hero pair first (轮次 / 总量), then the breakdown.
+    private func usageStats(
+        _ summary: UsageSummary
+    ) -> [(value: String, label: String)] {
+        [
+            (Self.number(summary.turns), "对话轮次"),
+            (Self.number(summary.totalTokens), "总 Token"),
+            (Self.number(Int(summary.avgPerTurn.rounded())), "平均每轮"),
+            (Self.number(summary.modelCalls), "模型调用"),
+            (Self.number(summary.inputTokens), "输入"),
+            (Self.number(summary.outputTokens), "输出"),
+            (Self.number(summary.reasoningTokens), "思考"),
+            ("\(summary.cacheHitPercent)%", "缓存命中"),
+        ]
+    }
+
     private func load() async {
         guard let api = session.api else { return }
         isLoading = true
@@ -163,5 +205,29 @@ struct UsageView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+/// One metric tile: big tabular number over a caption label, on the
+/// shared card surface.
+private struct UsageStatCard: View {
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.spacingXS) {
+            Text(value)
+                .font(Typography.title.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .foregroundStyle(Theme.textPrimary)
+            Text(label)
+                .font(Typography.caption)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.spacingM)
+        .themeCard(radius: Theme.radiusCard)
     }
 }
