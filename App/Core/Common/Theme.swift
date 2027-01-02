@@ -142,7 +142,7 @@ enum Theme {
     /// Settings leading-icon tile: neutral glyph on a grey wash.
     static let settingsIcon: CGFloat = 28
     /// Settings list row height (redesign spec).
-    static let settingsRowHeight: CGFloat = 54
+    static let settingsRowHeight: CGFloat = 48
     /// Settings profile-card avatar edge.
     static let settingsAvatar: CGFloat = 58
     /// Chat custom-header avatar (Muse-style centre identity).

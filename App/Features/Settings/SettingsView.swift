@@ -37,7 +37,7 @@ struct SettingsView: View {
                 logoutSection
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(Theme.spacingXL)
+            .listSectionSpacing(Theme.spacingM)
             .scrollContentBackground(.hidden)
             .background(Theme.settingsBg)
             .toolbar(.hidden, for: .navigationBar)
@@ -158,11 +158,15 @@ struct SettingsView: View {
         }
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+        // Zero horizontal insets: the row frame is already inset by
+        // the list's grouped margins, same as the cards painted by
+        // listRowBackground below — this keeps the profile card the
+        // exact same width as them.
         .listRowInsets(EdgeInsets(
             top: 0,
-            leading: Theme.screenMargin,
+            leading: 0,
             bottom: 0,
-            trailing: Theme.screenMargin))
+            trailing: 0))
     }
 
     @ViewBuilder
@@ -348,21 +352,33 @@ struct SettingsView: View {
             } label: {
                 HStack {
                     Spacer()
-                    Group {
+                    ZStack {
                         if isLoggingOut {
                             ProgressView()
+                                .tint(Theme.destructive)
                                 .transition(.opacity)
                         } else {
                             Text("退出登录")
+                                .font(Typography.body.weight(.medium))
                                 .transition(.opacity)
                         }
                     }
+                    .foregroundStyle(Theme.destructive)
+                    .padding(.horizontal, Theme.spacingXXL)
+                    .frame(minHeight: 36)
+                    .glassChrome(in: Capsule())
                     Spacer()
                 }
-                .frame(minHeight: Theme.settingsRowHeight)
+                .frame(minHeight: Theme.minTouchTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(
+                top: 0,
+                leading: Theme.screenMargin,
+                bottom: 0,
+                trailing: Theme.screenMargin))
             .disabled(isLoggingOut)
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
@@ -378,8 +394,7 @@ struct SettingsView: View {
                 value: isLoggingOut
             )
         }
-        .listRowBackground(Theme.settingsCard)
-        .listRowSeparatorTint(Theme.borderSubtle)
+        .listRowSeparator(.hidden)
     }
 
     // MARK: - Row builders
