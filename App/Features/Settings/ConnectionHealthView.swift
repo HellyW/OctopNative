@@ -135,7 +135,7 @@ struct ConnectionHealthView: View {
 
     private func refreshExport() async {
         exportURL = await Task.detached(priority: .userInitiated) {
-            DiagnosticReportExporter.export(session: nil) // we build a secure JSON without sensitive keys
+            DiagnosticReportExporter.export()
         }.value
     }
 }

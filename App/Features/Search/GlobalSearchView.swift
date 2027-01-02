@@ -32,7 +32,7 @@ struct GlobalSearchView: View {
                         HStack {
                             Image(systemName: "bubble.left.fill")
                                 .foregroundStyle(Theme.accent)
-                            Text(thread.title)
+                            Text(thread.title ?? "未命名对话")
                                 .font(Typography.body)
                                 .foregroundStyle(Theme.textPrimary)
                             Spacer()
@@ -67,7 +67,7 @@ struct GlobalSearchView: View {
             for agent in agents {
                 if let td = try? await api.requestData(method: "GET", path: APIClient.agentPath(agent.agentId) + "/threads", query: [URLQueryItem(name: "limit", value: "50")]),
                    let threads = try? JSONDecoder().decode([ThreadSummary].self, from: td) {
-                    for t in threads where t.title.lowercased().contains(text.lowercased()) {
+                    for t in threads where (t.title ?? "").lowercased().contains(text.lowercased()) {
                         found.append(t)
                     }
                 }

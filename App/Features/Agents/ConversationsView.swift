@@ -807,7 +807,7 @@ private func storePendingCount(api: APIClient?) async -> Int {
         for agent in agents {
             if let td = try? await api.requestData(method: "GET", path: APIClient.agentPath(agent.agentId) + "/threads", query: [URLQueryItem(name: "limit", value: "20")]),
                let threads = try? JSONDecoder().decode([ThreadSummary].self, from: td) {
-                for t in threads where t.unreadCount > 0 || t.hitlPending != nil {
+                for t in threads where t.unreadCount > 0 || t.awaitingUser {
                     total += 1
                 }
             }

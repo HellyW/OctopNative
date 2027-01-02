@@ -42,7 +42,7 @@ final class PendingCenterStore: ObservableObject {
                 ),
                    let threads = try? JSONDecoder().decode([ThreadSummary].self, from: threadData) {
                     for thread in threads {
-                        if thread.hitlPending != nil {
+                        if thread.awaitingUser {
                             collected.append(PendingItem(
                                 id: "hitl-\(thread.threadId)",
                                 kind: .hitl,

@@ -310,7 +310,7 @@ struct SettingsView: View {
     }
 
     private var appearanceSection: some View {
-        Section("外观") {
+        Section {
             Picker("会话头像大小", selection: $conversationAvatarSize) {
                 ForEach(ConversationAvatarSize.allCases) { size in
                     Text(size.label).tag(size.rawValue)
@@ -318,6 +318,8 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .frame(minHeight: Theme.settingsRowHeight)
+        } header: {
+            Text("外观")
         } footer: {
             Text("仅改变会话列表头像的尺寸，不影响头像内容：专家配置了自定义头像时显示该头像，否则显示默认章鱼动画头像。")
         }

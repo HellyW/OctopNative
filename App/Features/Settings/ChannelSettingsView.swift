@@ -41,7 +41,7 @@ struct ChannelSettingsView: View {
                 Text("内网、外网是同一实例的两个入口，登录一次即可；至少保留一个地址。")
             }
 
-            Section("选路") {
+            Section {
                 Picker("模式", selection: $mode) {
                     ForEach(ChannelMode.allCases, id: \.self) { item in
                         Text(item.label).tag(item)
@@ -50,6 +50,8 @@ struct ChannelSettingsView: View {
                 LabeledContent("当前通道", value: session.currentChannel?.label ?? "—")
                 Toggle("自动切换提示", isOn: $session.showChannelNotice)
                     .tint(Theme.switchOn)
+            } header: {
+                Text("选路")
             } footer: {
                 Text("通道自动切换时在顶部短暂显示提示。")
             }
