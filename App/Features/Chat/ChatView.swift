@@ -322,14 +322,10 @@ private struct ChatContentView: View {
                 }
             } label: {
                 VStack(spacing: 2) {
-                    AnimatedAvatarView(
-                        mood: viewModel.avatarMood,
-                        fallbackName: agent.name,
-                        fallbackID: agent.agentId,
-                        fallbackImageURL: agent.iconURL.flatMap {
-                            session.api?.absoluteURL(serverRelativePath: $0)
-                        },
-                        size: Theme.headerAvatar
+                    AgentAvatarView(
+                        agent: agent,
+                        size: Theme.headerAvatar,
+                        mood: viewModel.avatarMood
                     )
                     .padding(2)
                     .glassChrome(

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// 「服务器通道」设置页（F4/F5/F11/F18）：双地址编辑、选路模式、
-/// 通道状态行、立即探测、锁定通道不可用一键切回自动。
+/// 锁定通道不可用一键切回自动。探测结果与测试入口内嵌在各自的
+/// 地址行里，不再单独重复一组状态行。
 /// 保存 = 校验 → 明文提示（F6）→ applyProfileEdit（探测+自动切换）。
 struct ChannelSettingsView: View {
     @EnvironmentObject private var session: AppSession
@@ -47,31 +48,6 @@ struct ChannelSettingsView: View {
                     }
                 }
                 LabeledContent("当前通道", value: session.currentChannel?.label ?? "—")
-            }
-
-            Section("通道状态") {
-                statusRow(.intranet)
-                statusRow(.extranet)
-                Button {
-                    Task { await probeAll() }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if !probingKinds.isEmpty {
-                            ProgressView()
-                        } else {
-                            Text("立即探测")
-                        }
-                        Spacer()
-                    }
-                    .frame(minHeight: Theme.minTouchTarget)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.pressable)
-                .disabled(!probingKinds.isEmpty)
-            }
-
-            Section {
                 Toggle("自动切换提示", isOn: $session.showChannelNotice)
                     .tint(Theme.switchOn)
             } footer: {
@@ -145,24 +121,6 @@ struct ChannelSettingsView: View {
     }
 
     // MARK: - Rows
-
-    private func statusRow(_ kind: ChannelKind) -> some View {
-        HStack(spacing: Theme.spacingM) {
-            Text(kind.label)
-                .foregroundStyle(Theme.textPrimary)
-            Spacer()
-            if probingKinds.contains(kind) {
-                ProgressView().controlSize(.small)
-            } else if let result = probes[kind] {
-                ChannelProbeResultLine(result: result)
-            } else {
-                Text("未探测")
-                    .font(Typography.caption)
-                    .foregroundStyle(Theme.textTertiary)
-            }
-        }
-        .frame(minHeight: Theme.minTouchTarget)
-    }
 
     private var lockedUnavailable: Bool {
         guard let locked = mode.lockedKind else { return false }

@@ -23,6 +23,8 @@ struct SettingsView: View {
     @State private var cronCountText = "—"
     @State private var cacheError: String?
     @State private var toast: ToastMessage?
+    @AppStorage(ConversationAvatarSize.storageKey)
+    private var conversationAvatarSize: String = ConversationAvatarSize.medium.rawValue
 
     var body: some View {
         NavigationStack {
@@ -32,6 +34,7 @@ struct SettingsView: View {
                 accountSection
                 dataSection
                 voiceSection
+                appearanceSection
                 serverSection
                 aboutSection
                 logoutSection
@@ -137,6 +140,31 @@ struct SettingsView: View {
                         .padding(.horizontal, Theme.spacingL)
                         .frame(minHeight: Theme.minTouchTarget)
                         .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Rectangle()
+                    .fill(Theme.borderSubtle)
+                    .frame(height: 1)
+                    .padding(.horizontal, Theme.spacingL)
+
+                NavigationLink {
+                    ConnectionHealthView()
+                } label: {
+                    HStack(spacing: Theme.spacingS) {
+                        Image(systemName: "heart.text.square")
+                            .foregroundStyle(Theme.accent)
+                        Text("连接健康中心")
+                            .font(Typography.body)
+                            .foregroundStyle(Theme.textPrimary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(Typography.symbol(Typography.caption).weight(.semibold))
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    .padding(.horizontal, Theme.spacingL)
+                    .frame(minHeight: Theme.minTouchTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -281,6 +309,21 @@ struct SettingsView: View {
         .listRowSeparatorTint(Theme.borderSubtle)
     }
 
+    private var appearanceSection: some View {
+        Section("外观") {
+            Picker("会话头像大小", selection: $conversationAvatarSize) {
+                ForEach(ConversationAvatarSize.allCases) { size in
+                    Text(size.label).tag(size.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(minHeight: Theme.settingsRowHeight)
+        } footer: {
+            Text("仅改变会话列表头像的尺寸，不影响头像内容：专家配置了自定义头像时显示该头像，否则显示默认章鱼动画头像。")
+        }
+        .listRowBackground(Theme.settingsCard)
+    }
+
     private var serverSection: some View {
         Section {
             NavigationLink {
@@ -355,24 +398,19 @@ struct SettingsView: View {
                     ZStack {
                         if isLoggingOut {
                             ProgressView()
-                                .tint(Theme.destructive)
+                                .tint(Theme.textInverse)
                                 .transition(.opacity)
                         } else {
                             Text("退出登录")
-                                .font(Typography.body.weight(.medium))
                                 .transition(.opacity)
                         }
                     }
-                    .foregroundStyle(Theme.destructive)
-                    .padding(.horizontal, Theme.spacingXXL)
-                    .frame(minHeight: 36)
-                    .glassChrome(in: Capsule())
                     Spacer()
                 }
                 .frame(minHeight: Theme.minTouchTarget)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.pressable)
+            .buttonStyle(.destructiveAction)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(
                 top: 0,

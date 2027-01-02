@@ -107,6 +107,43 @@ struct AvatarView: View {
     }
 }
 
+/// Expert avatar with a single rule everywhere it appears: an
+/// expert-configured avatar (server icon) wins; without one the
+/// default animated octopus clip plays (Reduce Motion falls back to
+/// the static octopus skin inside AnimatedAvatarView).
+struct AgentAvatarView: View {
+    @EnvironmentObject private var session: AppSession
+
+    var agent: AgentSummary
+    var size: CGFloat
+    var mood: AvatarMood = .idle
+
+    var body: some View {
+        if let iconPath = agent.iconURL,
+           let url = session.api?.absoluteURL(serverRelativePath: iconPath) {
+            AvatarView(
+                name: agent.name,
+                id: agent.agentId,
+                imageURL: url,
+                octopusID: OctopusAvatarCatalog.assignedID(
+                    forExpertID: agent.agentId),
+                // Circular, matching the animated clip's silhouette so
+                // switching sources never changes the outline.
+                size: size,
+                cornerRadius: size / 2
+            )
+        } else {
+            AnimatedAvatarView(
+                mood: mood,
+                fallbackName: agent.name,
+                fallbackID: agent.agentId,
+                fallbackImageURL: nil,
+                size: size
+            )
+        }
+    }
+}
+
 /// Unread count capsule (99+ cap), shared by list rows.
 struct UnreadBadge: View {
     var count: Int

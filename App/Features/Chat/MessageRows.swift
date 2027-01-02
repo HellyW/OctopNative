@@ -258,38 +258,50 @@ struct MessageRow: View {
                             .foregroundStyle(Theme.textSecondary)
                     }
                 } else {
-                Button {
-                    // Reasoning fold mirrors the tool-card idiom: a
-                    // plain header row (no system DisclosureGroup chrome)
-                    // with the body wrapped in the same themeCard.
-                    withAnimation(Theme.standard(reduceMotion: reduceMotion)) {
-                        reasoningExpanded.toggle()
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            // Reasoning fold mirrors the tool-card
+                            // idiom: one card, plain header row.
+                            withAnimation(
+                                Theme.standard(reduceMotion: reduceMotion)
+                            ) {
+                                reasoningExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: Theme.spacingS) {
+                                Label("思考过程", systemImage: "brain")
+                                    .font(Typography.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                                Spacer(minLength: Theme.spacingS)
+                                Image(systemName: "chevron.down")
+                                    .font(Typography.symbol(Typography.micro))
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .rotationEffect(
+                                        .degrees(reasoningExpanded ? 180 : 0))
+                            }
+                            // 16 pt on all four sides: header and body
+                            // share the horizontal inset, and the header's
+                            // 16/16 vertical padding gives the card the same
+                            // air above the title as below the body.
+                            .padding(.horizontal, Theme.spacingL)
+                            .padding(.vertical, Theme.spacingL)
+                            .frame(minHeight: Theme.minTouchTarget)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if reasoningExpanded {
+                            Text(message.reasoning)
+                                .font(Typography.caption)
+                                .foregroundStyle(Theme.textSecondary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, Theme.spacingL)
+                                .padding(.bottom, Theme.spacingL)
+                                .transition(
+                                    .opacity.combined(with: .move(edge: .top)))
+                        }
                     }
-                } label: {
-                    HStack(spacing: Theme.spacingS) {
-                        Label("思考过程", systemImage: "brain")
-                            .font(Typography.caption)
-                            .foregroundStyle(Theme.textSecondary)
-                        Spacer(minLength: Theme.spacingS)
-                        Image(systemName: "chevron.down")
-                            .font(Typography.symbol(Typography.micro))
-                            .foregroundStyle(Theme.textTertiary)
-                            .rotationEffect(.degrees(reasoningExpanded ? 180 : 0))
-                    }
-                    .frame(minHeight: Theme.minTouchTarget)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                    if reasoningExpanded {
-                        Text(message.reasoning)
-                            .font(Typography.caption)
-                            .foregroundStyle(Theme.textSecondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(Theme.spacingM)
-                            .themeCard(radius: Theme.radiusCard)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
+                    .themeCard(radius: Theme.radiusCard)
                 }
             }
             ForEach(message.tools) { tool in

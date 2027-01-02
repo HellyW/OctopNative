@@ -228,6 +228,37 @@ enum Theme {
     }
 }
 
+/// Conversation-row avatar scale (小 / 中 / 大). The choice is a
+/// display preference only — it never changes which avatar renders,
+/// just the row's edge length. Medium keeps the original 56 pt row.
+enum ConversationAvatarSize: String, CaseIterable, Identifiable {
+    case small
+    case medium
+    case large
+
+    /// `@AppStorage` key shared by the settings picker and the list.
+    static let storageKey = "conversationAvatarSize"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .small: return "小"
+        case .medium: return "中"
+        case .large: return "大"
+        }
+    }
+
+    /// Square edge of the row avatar.
+    var edge: CGFloat {
+        switch self {
+        case .small: return 40
+        case .medium: return Theme.avatarRow
+        case .large: return 72
+        }
+    }
+}
+
 private extension UIColor {
     convenience init(rgb: Int) {
         self.init(
@@ -394,6 +425,65 @@ struct SecondaryButtonStyle: ButtonStyle {
 extension ButtonStyle where Self == SecondaryButtonStyle {
     static var secondaryAction: SecondaryButtonStyle { SecondaryButtonStyle() }
 }
+
+/// Warning action: warning fill, capsule, HIG-minimum 44 pt tall — for
+/// irreversible-but-not-destructive confirmations.
+struct WarningButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Theme.textInverse)
+            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
+            .background(Theme.warning, in: Capsule())
+            .opacity(
+                !isEnabled
+                    ? Theme.disabledOpacity
+                    : (configuration.isPressed ? 0.8 : 1.0)
+            )
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1.0)
+            .animation(
+                Theme.press(reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
+    }
+}
+
+extension ButtonStyle where Self == WarningButtonStyle {
+    static var warningAction: WarningButtonStyle { WarningButtonStyle() }
+}
+
+/// Destructive action: destructive fill, capsule, HIG-minimum 44 pt
+/// tall — for sign-out / delete / other data-loss confirmations.
+struct DestructiveButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Theme.textInverse)
+            .frame(maxWidth: .infinity, minHeight: Theme.minTouchTarget)
+            .background(Theme.destructive, in: Capsule())
+            .opacity(
+                !isEnabled
+                    ? Theme.disabledOpacity
+                    : (configuration.isPressed ? 0.8 : 1.0)
+            )
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1.0)
+            .animation(
+                Theme.press(reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
+    }
+}
+
+extension ButtonStyle where Self == DestructiveButtonStyle {
+    static var destructiveAction: DestructiveButtonStyle { DestructiveButtonStyle() }
+}
+
 
 /// Settings-style leading icon: neutral glyph on a grey wash —
 /// black/white/grey only; purple is reserved for the tab bar's

@@ -33,6 +33,8 @@ struct ConversationsView: View {
     @State private var route: ChatRoute?
     @State private var detailAgent: AgentSummary?
     @State private var showSearch = false
+    @State private var showingPending = false
+    @State private var pendingCount = 0
 
     var body: some View {
         NavigationStack {
@@ -49,6 +51,11 @@ struct ConversationsView: View {
                     .transition(.opacity)
                 } else {
                     VStack(spacing: 0) {
+                        if pendingCount > 0 {
+                            PendingEntryRow(count: pendingCount) {
+                                showingPending = true
+                            }
+                        }
                         if showSearch {
                             // Glass search field — revealed on pull-down.
                             HStack(spacing: Theme.spacingS) {
@@ -84,7 +91,7 @@ struct ConversationsView: View {
                                     top: Theme.spacingM,
                                     leading: Theme.screenMargin,
                                     bottom: Theme.spacingM,
-                                    trailing: Theme.screenMargin))
+                                    trailing: Theme.spacingXXL))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -156,11 +163,28 @@ struct ConversationsView: View {
             .navigationDestination(item: $detailAgent) { agent in
                 AgentDetailView(agent: agent)
             }
+            .navigationDestination(item: $detailAgent) { agent in
+                AgentDetailView(agent: agent)
+            }
+            .navigationDestination(isPresented: $showingPending) {
+                PendingCenterView()
+            }
             .onChange(of: session.unreadRefreshToken) { _, _ in
                 Task { await load() }
             }
             .onChange(of: session.channelEpoch) { _, _ in
                 Task { await load() }
+            }
+            .task {
+                await load()
+                // Poll pending center cheaply in background; is gated by
+                // whether a recent push already refreshed the list.
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    let count = await storePendingCount(api: session.api)
+                    if count != pendingCount { pendingCount = count }
+                }
             }
             .errorAlert(errorAlertBinding)
             .task { await load() }
@@ -615,25 +639,17 @@ private struct ConversationScrollOffsetKey: PreferenceKey {
 }
 
 struct ConversationRow: View {
-    @EnvironmentObject private var session: AppSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage(ConversationAvatarSize.storageKey)
+    private var avatarSize: String = ConversationAvatarSize.medium.rawValue
 
     var summary: ConversationSummary
     var isOpening: Bool
 
     var body: some View {
         HStack(spacing: Theme.spacingM) {
-            AvatarView(
-                name: summary.agent.name,
-                id: summary.agent.agentId,
-                imageURL: summary.agent.iconURL.flatMap {
-                    session.api?.absoluteURL(serverRelativePath: $0)
-                },
-                octopusID: OctopusAvatarCatalog.assignedID(
-                    forExpertID: summary.agent.agentId),
-                size: Theme.avatarRow
-            )
+            AgentAvatarView(agent: summary.agent, size: avatarEdge)
             VStack(alignment: .leading, spacing: Theme.spacingXS) {
                 HStack(spacing: Theme.spacingS) {
                     Text(summary.agent.name)
@@ -704,29 +720,21 @@ struct ConversationRow: View {
         )
     }
 
+    private var avatarEdge: CGFloat {
+        (ConversationAvatarSize(rawValue: avatarSize) ?? .medium).edge
+    }
+
 }
 
 /// Long-press preview: who this is and the latest line in full,
 /// without opening the thread.
 private struct ConversationPreviewView: View {
-    @EnvironmentObject private var session: AppSession
-
     var summary: ConversationSummary
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacingM) {
             HStack(spacing: Theme.spacingM) {
-                AvatarView(
-                    name: summary.agent.name,
-                    id: summary.agent.agentId,
-                    imageURL: summary.agent.iconURL.flatMap {
-                        session.api?.absoluteURL(serverRelativePath: $0)
-                    },
-                    octopusID: OctopusAvatarCatalog.assignedID(
-                        forExpertID: summary.agent.agentId),
-                    size: 52,
-                    cornerRadius: Theme.radiusField
-                )
+                AgentAvatarView(agent: summary.agent, size: 52)
                 VStack(alignment: .leading, spacing: Theme.spacingXS) {
                     Text(summary.agent.name)
                         .font(Typography.heading)
@@ -752,5 +760,60 @@ private struct ConversationPreviewView: View {
         }
         .padding(Theme.spacingL)
         .frame(width: 300)
+    }
+}
+
+/// Top entry row shown only when pending items exist.
+private struct PendingEntryRow: View {
+    let count: Int
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Theme.spacingM) {
+                Image(systemName: "exclamationmark.bubble.fill")
+                    .font(Typography.symbol(.body))
+                    .foregroundStyle(Theme.warning)
+                Text("待处理")
+                    .font(Typography.body.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("\(count)")
+                    .font(Typography.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.destructive, in: Capsule())
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(Typography.symbol(Typography.caption))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, Theme.screenMargin)
+            .padding(.vertical, Theme.spacingS)
+            .background(Theme.settingsCard, in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+            .padding(.horizontal, Theme.screenMargin)
+            .padding(.top, Theme.spacingS)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+@MainActor
+private func storePendingCount(api: APIClient?) async -> Int {
+    guard let api else { return 0 }
+    do {
+        let data = try await api.requestData(method: "GET", path: "/api/agents", query: [URLQueryItem(name: "scope", value: "mine")])
+        guard let agents = try? JSONDecoder().decode([AgentSummary].self, from: data) else { return 0 }
+        var total = 0
+        for agent in agents {
+            if let td = try? await api.requestData(method: "GET", path: APIClient.agentPath(agent.agentId) + "/threads", query: [URLQueryItem(name: "limit", value: "20")]),
+               let threads = try? JSONDecoder().decode([ThreadSummary].self, from: td) {
+                for t in threads where t.unreadCount > 0 || t.hitlPending != nil {
+                    total += 1
+                }
+            }
+        }
+        return total
+    } catch {
+        return 0
     }
 }
