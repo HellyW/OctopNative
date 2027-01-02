@@ -23,8 +23,6 @@ struct SettingsView: View {
     @State private var cronCountText = "—"
     @State private var cacheError: String?
     @State private var toast: ToastMessage?
-    @AppStorage(ConversationAvatarSize.storageKey)
-    private var conversationAvatarSize: String = ConversationAvatarSize.medium.rawValue
 
     var body: some View {
         NavigationStack {
@@ -34,7 +32,6 @@ struct SettingsView: View {
                 accountSection
                 dataSection
                 voiceSection
-                appearanceSection
                 serverSection
                 aboutSection
                 logoutSection
@@ -282,23 +279,6 @@ struct SettingsView: View {
         }
         .listRowBackground(Theme.settingsCard)
         .listRowSeparatorTint(Theme.borderSubtle)
-    }
-
-    private var appearanceSection: some View {
-        Section {
-            Picker("会话头像大小", selection: $conversationAvatarSize) {
-                ForEach(ConversationAvatarSize.allCases) { size in
-                    Text(size.label).tag(size.rawValue)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(minHeight: Theme.settingsRowHeight)
-        } header: {
-            Text("外观")
-        } footer: {
-            Text("仅改变会话列表头像的尺寸，不影响头像内容：专家配置了自定义头像时显示该头像，否则显示默认章鱼动画头像。")
-        }
-        .listRowBackground(Theme.settingsCard)
     }
 
     private var serverSection: some View {

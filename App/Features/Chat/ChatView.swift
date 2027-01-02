@@ -81,6 +81,8 @@ private struct ChatContentView: View {
     /// content, never to the page gestures.
     @State private var horizontalDragRegions: [HorizontalDragRegion] = []
     @FocusState private var composerFocused: Bool
+    @AppStorage(ChatAvatarSize.storageKey)
+    private var chatAvatarSize: String = ChatAvatarSize.medium.rawValue
 
     @State private var agent: AgentSummary
     var thread: ThreadSummary
@@ -292,6 +294,10 @@ private struct ChatContentView: View {
     /// capsule under it. The identity itself is the menu entry —
     /// history, expert detail and model/mode stay reachable without a
     /// fourth button on the bar.
+    private var headerAvatarEdge: CGFloat {
+        (ChatAvatarSize(rawValue: chatAvatarSize) ?? .medium).edge
+    }
+
     private var customHeader: some View {
         ZStack {
             // Centre identity: avatar on top, status line under it;
@@ -315,20 +321,36 @@ private struct ChatContentView: View {
                 } label: {
                     Label("模型与模式", systemImage: "slider.horizontal.3")
                 }
+                Menu {
+                    ForEach(ChatAvatarSize.allCases) { size in
+                        Button {
+                            Haptics.selection()
+                            chatAvatarSize = size.rawValue
+                        } label: {
+                            if size.rawValue == chatAvatarSize {
+                                Label(size.label, systemImage: "checkmark")
+                            } else {
+                                Text(size.label)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("头像大小", systemImage: "person.crop.circle")
+                }
             } label: {
                 VStack(spacing: 2) {
                     AgentAvatarView(
                         agent: agent,
-                        size: Theme.headerAvatar,
+                        size: headerAvatarEdge,
                         mood: viewModel.avatarMood
                     )
                     .frame(
-                        width: Theme.headerAvatar,
-                        height: Theme.headerAvatar)
+                        width: headerAvatarEdge,
+                        height: headerAvatarEdge)
                     .padding(2)
                     .frame(
-                        width: Theme.headerAvatar + 4,
-                        height: Theme.headerAvatar + 4)
+                        width: headerAvatarEdge + 4,
+                        height: headerAvatarEdge + 4)
                     .glassChrome(
                         floating: true, in: Circle()
                     )
@@ -416,10 +438,11 @@ private struct ChatContentView: View {
         .padding(.horizontal, Theme.spacingS)
         .padding(.top, Theme.spacingS)
         .padding(.bottom, Theme.spacingXS)
-        // Fixed height: top 8 + avatar ring 44 + spacing 2 +
-        // status capsule 24 + bottom 4. Mood/text changes can
-        // never resize or move the header.
-        .frame(height: 82)
+        // Fixed height for the chosen avatar size: top 8 +
+        // avatar ring (edge + 4) + spacing 2 + status capsule
+        // 24 + bottom 4. Mood/text changes can never resize
+        // or move the header; only the user's size choice does.
+        .frame(height: headerAvatarEdge + 42)
     }
 
     private func addPhotos(_ items: [PhotosPickerItem]) async {

@@ -228,16 +228,16 @@ enum Theme {
     }
 }
 
-/// Conversation-row avatar scale (小 / 中 / 大). The choice is a
-/// display preference only — it never changes which avatar renders,
-/// just the row's edge length. Medium keeps the original 56 pt row.
-enum ConversationAvatarSize: String, CaseIterable, Identifiable {
+/// Chat-page header avatar scale (小 / 中 / 大), set from the chat
+/// header itself. Affects only the chat page avatar — the
+/// conversation list row avatar is fixed at Theme.avatarRow.
+enum ChatAvatarSize: String, CaseIterable, Identifiable {
     case small
     case medium
     case large
 
     /// `@AppStorage` key shared by the settings picker and the list.
-    static let storageKey = "conversationAvatarSize"
+    static let storageKey = "chatAvatarSize"
 
     var id: String { rawValue }
 
@@ -249,12 +249,12 @@ enum ConversationAvatarSize: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Square edge of the row avatar.
+    /// Square edge of the chat header avatar.
     var edge: CGFloat {
         switch self {
-        case .small: return 40
-        case .medium: return Theme.avatarRow
-        case .large: return 72
+        case .small: return 32
+        case .medium: return Theme.headerAvatar
+        case .large: return 52
         }
     }
 }

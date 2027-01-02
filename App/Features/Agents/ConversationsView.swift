@@ -641,9 +641,6 @@ private struct ConversationScrollOffsetKey: PreferenceKey {
 struct ConversationRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @AppStorage(ConversationAvatarSize.storageKey)
-    private var avatarSize: String = ConversationAvatarSize.medium.rawValue
-
     var summary: ConversationSummary
     var isOpening: Bool
 
@@ -720,9 +717,7 @@ struct ConversationRow: View {
         )
     }
 
-    private var avatarEdge: CGFloat {
-        (ConversationAvatarSize(rawValue: avatarSize) ?? .medium).edge
-    }
+    private var avatarEdge: CGFloat { Theme.avatarRow }
 
 }
 
