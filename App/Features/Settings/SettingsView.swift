@@ -606,14 +606,24 @@ private struct ConnectionStatusLine: View {
 
     var body: some View {
         HStack(spacing: Theme.spacingS) {
-            Circle()
-                .fill(isConnected ? Theme.success : Theme.textTertiary)
-                .frame(width: 8, height: 8)
-            Text(statusText)
-                .font(Typography.secondary)
-                .foregroundStyle(Theme.textSecondary)
-                .monospacedDigit()
-                .lineLimit(1)
+            // Status as one capsule: dot + text on a soft tint —
+            // green when connected, neutral grey when not.
+            HStack(spacing: Theme.spacingXS) {
+                Circle()
+                    .fill(isConnected ? Theme.success : Theme.textTertiary)
+                    .frame(width: 7, height: 7)
+                Text(statusText)
+                    .font(Typography.secondary.weight(.medium))
+                    .foregroundStyle(
+                        isConnected ? Theme.success : Theme.textSecondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Theme.spacingM)
+            .frame(height: 28)
+            .background(
+                isConnected ? Theme.successSoft : Theme.settingsIconTile,
+                in: Capsule())
             Spacer(minLength: 0)
             Text(modeLabel)
                 .font(Typography.secondary)
