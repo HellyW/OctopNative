@@ -89,6 +89,11 @@ struct AnimatedAvatarView: View {
                     }
             }
         }
+        // Fixed outer geometry whichever branch renders (clip,
+        // static fallback): mood/reduce-motion switches can never
+        // change the avatar's layout size.
+        .frame(width: size, height: size)
+        .clipShape(Circle())
         .accessibilityHidden(true)
     }
 }
@@ -191,6 +196,9 @@ struct ChatStatusLine: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
+        // Fixed line height: status text changes (incl. long tool
+        // names) never change the capsule/header height.
+        .frame(height: 16)
         .onAppear { restartPulse() }
         .onChange(of: mood) { _, _ in restartPulse() }
         .accessibilityHidden(true)

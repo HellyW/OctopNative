@@ -104,14 +104,18 @@ private struct ChatContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             customHeader
-            if viewModel.connectionState == .reconnecting
-                || viewModel.connectionState == .failed {
-                connectionBanner
-                    .padding(.horizontal, Theme.spacingL)
-                    .padding(.vertical, Theme.spacingXS)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
             messageList
+                // Overlay, never in flow: inserting/removing the
+                // banner must not resize the list or move the
+                // header/composer (layout oscillation).
+                .overlay(alignment: .top) {
+                    if viewModel.connectionState == .reconnecting
+                        || viewModel.connectionState == .failed {
+                        connectionBanner
+                            .padding(.horizontal, Theme.spacingL)
+                            .padding(.vertical, Theme.spacingXS)
+                    }
+                }
             if let hitl = viewModel.pendingHitl {
                 HitlCardView(
                     request: hitl,
@@ -146,18 +150,9 @@ private struct ChatContentView: View {
             }
             composer
         }
-        .animation(
-            Theme.standard(reduceMotion: reduceMotion),
-            value: viewModel.pendingHitl
-        )
-        .animation(
-            Theme.standard(reduceMotion: reduceMotion),
-            value: viewModel.pendingAttachments.isEmpty
-        )
-        .animation(
-            Theme.standard(reduceMotion: reduceMotion),
-            value: viewModel.connectionState
-        )
+        // No root-level .animation(value:) here: animating the
+        // whole VStack animates header/composer layout whenever a
+        // banner/card inserts, which reads as vertical shaking.
         .background(Theme.bg)
         // Thread drawer rides above everything, pulled in by a left
         // swipe on the list; hit testing stays off while closed so
@@ -327,7 +322,13 @@ private struct ChatContentView: View {
                         size: Theme.headerAvatar,
                         mood: viewModel.avatarMood
                     )
+                    .frame(
+                        width: Theme.headerAvatar,
+                        height: Theme.headerAvatar)
                     .padding(2)
+                    .frame(
+                        width: Theme.headerAvatar + 4,
+                        height: Theme.headerAvatar + 4)
                     .glassChrome(
                         floating: true, in: Circle()
                     )
@@ -337,7 +338,7 @@ private struct ChatContentView: View {
                         statusText: viewModel.statusText
                     )
                     .padding(.horizontal, Theme.spacingM)
-                    .padding(.vertical, Theme.spacingXS)
+                    .frame(height: 24)
                     .glassChrome(in: Capsule())
                 }
                 .frame(maxWidth: Theme.headerIdentityMaxWidth)
@@ -415,10 +416,10 @@ private struct ChatContentView: View {
         .padding(.horizontal, Theme.spacingS)
         .padding(.top, Theme.spacingS)
         .padding(.bottom, Theme.spacingXS)
-        .animation(
-            Theme.standard(reduceMotion: reduceMotion),
-            value: viewModel.avatarMood
-        )
+        // Fixed height: top 8 + avatar ring 44 + spacing 2 +
+        // status capsule 24 + bottom 4. Mood/text changes can
+        // never resize or move the header.
+        .frame(height: 82)
     }
 
     private func addPhotos(_ items: [PhotosPickerItem]) async {
@@ -557,11 +558,11 @@ private struct ChatContentView: View {
                         }
                 }
                 .padding(.horizontal, Theme.spacingL)
-                .padding(.vertical, Theme.spacingM)
-                .animation(
-                    Theme.messageIn(reduceMotion: reduceMotion),
-                    value: viewModel.messages.count
-                )
+                .padding(.top, Theme.spacingM)
+                // Extra bottom room so the last message can scroll
+                // clear of the floating quick-action chips, which
+                // overlay the composer instead of taking flow space.
+                .padding(.bottom, Theme.spacingM + 44)
             }
             .scrollDismissesKeyboard(.immediately)
             .simultaneousGesture(pageDrag)
@@ -582,19 +583,19 @@ private struct ChatContentView: View {
                     )
                     .padding(.bottom, Theme.spacingS)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    .animation(
+                        Theme.quick(reduceMotion: reduceMotion),
+                        value: pullPhase
+                    )
                 }
             }
-            .animation(
-                Theme.quick(reduceMotion: reduceMotion),
-                value: pullPhase
-            )
             .overlay(alignment: .bottomTrailing) {
                 if !isNearBottom {
                     Button {
                         Haptics.light()
                         hasNewBelow = false
                         isNearBottom = true
-                        scrollToBottom(proxy)
+                        scrollToBottom(proxy, animated: true)
                     } label: {
                         Label(
                             hasNewBelow ? "有新消息" : "回到底部",
@@ -612,12 +613,12 @@ private struct ChatContentView: View {
                     .buttonStyle(.pressable)
                     .padding(Theme.spacingM)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .animation(
+                        Theme.standard(reduceMotion: reduceMotion),
+                        value: isNearBottom
+                    )
                 }
             }
-            .animation(
-                Theme.standard(reduceMotion: reduceMotion),
-                value: isNearBottom
-            )
             .onChange(of: viewModel.messages.count) { oldCount, newCount in
                 // Prepending older history grows the count, changes
                 // the first message and keeps the last one: never
@@ -740,8 +741,18 @@ private struct ChatContentView: View {
             : .opacity.combined(with: .offset(y: Theme.spacingS))
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        withAnimation(Theme.quick(reduceMotion: reduceMotion)) {
+    /// Following streamed content scrolls WITHOUT animation:
+    /// re-animating on every token batch while the content grows
+    /// makes the bottom anchor bounce in/out of view and the
+    /// whole page shake. Only explicit user taps animate.
+    private func scrollToBottom(
+        _ proxy: ScrollViewProxy, animated: Bool = false
+    ) {
+        if animated {
+            withAnimation(Theme.quick(reduceMotion: reduceMotion)) {
+                proxy.scrollTo("bottom-anchor", anchor: .bottom)
+            }
+        } else {
             proxy.scrollTo("bottom-anchor", anchor: .bottom)
         }
     }
@@ -938,9 +949,10 @@ private struct ChatContentView: View {
                     .padding(.top, Theme.spacingS)
                     .padding(.bottom, Theme.spacingXS)
                 }
-                .transition(.opacity)
+                .frame(height: 44)
             }
         }
+        .frame(height: 44)
     }
 
     private func quickChip(
@@ -1103,14 +1115,6 @@ private struct ChatContentView: View {
     /// discoverability and accessibility.
     private var composer: some View {
         VStack(spacing: Theme.spacingS) {
-            quickActionsBar
-            HStack(spacing: Theme.spacingS) {
-                Spacer()
-                if dictation.isBusy || dictation.statusText != nil {
-                    dictationIndicator
-                        .transition(.opacity)
-                }
-            }
             HStack(alignment: .bottom, spacing: Theme.spacingS) {
                 // Left of the field, WeChat layout: plus for photos
                 // and files.
@@ -1178,6 +1182,7 @@ private struct ChatContentView: View {
             // The floating pill: plus, field, mic, stop and send all
             // live inside one WeChat-style capsule — Liquid Glass on
             // iOS 26, material + hairline below it.
+            .frame(minHeight: Theme.minTouchTarget)
             .padding(.horizontal, Theme.spacingS)
             .padding(.vertical, Theme.spacingXS)
             .glassChrome(
@@ -1190,14 +1195,32 @@ private struct ChatContentView: View {
         .padding(.horizontal, Theme.spacingL)
         .padding(.bottom, Theme.spacingS)
         .background(Theme.bg)
-        .animation(
-            Theme.quick(reduceMotion: reduceMotion),
-            value: dictation.isRecording
-        )
-        .animation(
-            Theme.quick(reduceMotion: reduceMotion),
-            value: viewModel.isBusy
-        )
+        // Quick chips and the dictation indicator float ABOVE the
+        // composer as overlays. In flow, their appear/disappear
+        // changed the composer height (draft empty/non-empty,
+        // dictation start/stop) and the whole page jumped.
+        // No .animation(value: isBusy/isRecording) either: layout
+        // must never animate.
+        .overlay(alignment: .topLeading) {
+            quickActionsBar
+                .padding(.horizontal, Theme.spacingL)
+                .offset(y: -44)
+                // Hidden state reserves no flow space and must not
+                // swallow touches meant for the message list.
+                .allowsHitTesting(
+                    draft.isEmpty
+                        && viewModel.pendingAttachments.isEmpty)
+        }
+        .overlay(alignment: .topTrailing) {
+            if dictation.isBusy || dictation.statusText != nil {
+                dictationIndicator
+                    .padding(.horizontal, Theme.spacingM)
+                    .frame(height: 20)
+                    .background(Theme.bg, in: Capsule())
+                    .padding(.horizontal, Theme.spacingL)
+                    .offset(y: -24)
+            }
+        }
     }
 
     /// The one-line hint under the composer: micro size, tertiary
@@ -1206,7 +1229,9 @@ private struct ChatContentView: View {
         Text("内容由 AI 生成，请注意甄别")
             .font(Typography.micro)
             .foregroundStyle(Theme.textTertiary)
+            .lineLimit(1)
             .frame(maxWidth: .infinity)
+            .frame(height: 14)
     }
 
     /// The grey capsule the text sits in (WeChat's single input
@@ -1238,7 +1263,7 @@ private struct ChatContentView: View {
                     Spacer()
                 }
                 .padding(.horizontal, Theme.spacingM)
-                .frame(minHeight: Theme.composerFieldHeight)
+                .frame(height: Theme.composerFieldHeight)
                 .contentShape(Capsule())
                 .onTapGesture {
                     Haptics.light()
@@ -1381,6 +1406,7 @@ private struct ChatContentView: View {
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
         }
+        .frame(height: 20)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(dictation.statusText ?? "正在听写")
     }

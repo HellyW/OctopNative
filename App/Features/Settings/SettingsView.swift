@@ -142,31 +142,6 @@ struct SettingsView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-
-                Rectangle()
-                    .fill(Theme.borderSubtle)
-                    .frame(height: 1)
-                    .padding(.horizontal, Theme.spacingL)
-
-                NavigationLink {
-                    ConnectionHealthView()
-                } label: {
-                    HStack(spacing: Theme.spacingS) {
-                        Image(systemName: "heart.text.square")
-                            .foregroundStyle(Theme.accent)
-                        Text("连接健康中心")
-                            .font(Typography.body)
-                            .foregroundStyle(Theme.textPrimary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(Typography.symbol(Typography.caption).weight(.semibold))
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                    .padding(.horizontal, Theme.spacingL)
-                    .frame(minHeight: Theme.minTouchTarget)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             }
             .background(
                 Theme.settingsCard,
