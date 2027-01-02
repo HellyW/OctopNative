@@ -21,7 +21,7 @@ jobs:
     name: Test and unsigned IPA
     # arm64 image: the frozen macos-15-intel image caps at an Xcode
     # too old for the iOS 26 SDK (glassEffect), which the app needs.
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
