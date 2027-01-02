@@ -8,19 +8,25 @@ private struct SkeletonBlock: View {
     var height: CGFloat
     var radius: CGFloat = Theme.radiusControl
 
-    @State private var breathing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // phaseAnimator, not withAnimation(.repeatForever): a
+        // repeating state animation can leak into page layout
+        // transactions (see ChatStatusLine).
+        let block = RoundedRectangle(
+            cornerRadius: radius, style: .continuous)
             .fill(Theme.fill)
             .frame(width: width, height: height)
-            .opacity(breathing ? 0.5 : 1.0)
-            .onAppear {
-                withAnimation(Theme.pulse(reduceMotion: reduceMotion)) {
-                    breathing = true
-                }
+        if reduceMotion {
+            block.opacity(0.75)
+        } else {
+            block.phaseAnimator([1.0, 0.5]) { content, phase in
+                content.opacity(phase)
+            } animation: { _ in
+                .easeInOut(duration: 0.7)
             }
+        }
     }
 }
 

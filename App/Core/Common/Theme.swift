@@ -189,13 +189,10 @@ enum Theme {
             : .spring(response: 0.32, dampingFraction: 0.9)
     }
 
-    /// Ambient breathing (skeletons, idle indicators). Nil under
-    /// Reduce Motion so callers render the static end state.
-    static func pulse(reduceMotion: Bool) -> Animation? {
-        reduceMotion
-            ? nil
-            : .easeInOut(duration: 0.7).repeatForever(autoreverses: true)
-    }
+    // No repeatForever ambient animation helper: repeating state
+    // animations leaked into page layout on iOS 26/27 (chat page
+    // vertical oscillation, v0.0.58). Ambient breathing uses
+    // phaseAnimator at the call site instead.
 
     /// High-frequency level tracking (waveforms, volume bars).
     static func levelFollow(reduceMotion: Bool) -> Animation? {

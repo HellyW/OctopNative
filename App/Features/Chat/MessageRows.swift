@@ -521,25 +521,25 @@ struct PullIndicator: View {
 /// announced by the typing placeholder).
 struct StreamingCaret: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var visible = true
 
     var body: some View {
-        Capsule()
+        // phaseAnimator, not withAnimation(.repeatForever): a
+        // repeating state animation can leak into page layout
+        // transactions (see ChatStatusLine).
+        let caret = Capsule()
             .fill(Theme.textPrimary)
             .frame(width: 2, height: 18)
-            .opacity(visible ? 1 : 0)
-            .onAppear { restart() }
-            .accessibilityHidden(true)
-    }
-
-    private func restart() {
-        visible = true
-        guard !reduceMotion else { return }
-        withAnimation(
-            .easeInOut(duration: 0.55)
-                .repeatForever(autoreverses: true)
-        ) {
-            visible = false
+        Group {
+            if reduceMotion {
+                caret
+            } else {
+                caret.phaseAnimator([1.0, 0.0]) { content, phase in
+                    content.opacity(phase)
+                } animation: { _ in
+                    .easeInOut(duration: 0.55)
+                }
+            }
         }
+        .accessibilityHidden(true)
     }
 }

@@ -181,33 +181,42 @@ struct ChatStatusLine: View {
     var statusText: String
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing = false
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 6, height: 6)
-                .opacity(pulseOpacity)
-            Text(name + " · " + statusText)
-                .font(Typography.micro)
-                .foregroundStyle(Theme.textSecondary)
-                .opacity(pulseOpacity)
-                .lineLimit(1)
-                .truncationMode(.tail)
+        // phaseAnimator, never withAnimation(.repeatForever):
+        // a repeating state animation inside the glass status
+        // capsule (added in cafe318) leaked into the page layout
+        // transaction on iOS 26/27 — the whole chat page oscillated
+        // vertically with the pulse's 1.4 s period (v0.0.58 video).
+        // phaseAnimator animates only this line's opacity.
+        Group {
+            if mood.isActive && !reduceMotion {
+                statusRow.phaseAnimator([1.0, 0.5]) { content, phase in
+                    content.opacity(phase)
+                } animation: { _ in
+                    .easeInOut(duration: 0.7)
+                }
+            } else {
+                statusRow
+            }
         }
         // Fixed line height: status text changes (incl. long tool
         // names) never change the capsule/header height.
         .frame(height: 16)
-        .onAppear { restartPulse() }
-        .onChange(of: mood) { _, _ in restartPulse() }
         .accessibilityHidden(true)
     }
 
-    /// The dot stays solid; the name + status text pulses gently
-    /// while the expert is active, static otherwise.
-    private var pulseOpacity: Double {
-        mood.isActive && pulsing && !reduceMotion ? 0.5 : 1
+    private var statusRow: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+            Text(name + " · " + statusText)
+                .font(Typography.micro)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
     }
 
     private var dotColor: Color {
@@ -219,11 +228,4 @@ struct ChatStatusLine: View {
         }
     }
 
-    private func restartPulse() {
-        pulsing = false
-        guard mood.isActive, !reduceMotion else { return }
-        withAnimation(Theme.pulse(reduceMotion: reduceMotion)) {
-            pulsing = true
-        }
-    }
 }

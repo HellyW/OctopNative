@@ -163,9 +163,6 @@ struct ConversationsView: View {
             .navigationDestination(item: $detailAgent) { agent in
                 AgentDetailView(agent: agent)
             }
-            .navigationDestination(item: $detailAgent) { agent in
-                AgentDetailView(agent: agent)
-            }
             .navigationDestination(isPresented: $showingPending) {
                 PendingCenterView()
             }
@@ -187,7 +184,6 @@ struct ConversationsView: View {
                 }
             }
             .errorAlert(errorAlertBinding)
-            .task { await load() }
         }
     }
 

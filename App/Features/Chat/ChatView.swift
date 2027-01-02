@@ -152,10 +152,20 @@ private struct ChatContentView: View {
             }
             composer
         }
+        // Fixed container insets, owned by the page: the system
+        // container safe area (hidden nav/tab bars on iOS 26/27)
+        // must not move the whole page. Top 54 clears the status
+        // bar / Dynamic Island, bottom 26 clears the home
+        // indicator (composer adds its own 8). The keyboard safe
+        // area is a separate region and still lifts the composer.
+        .padding(.top, 54)
+        .padding(.bottom, 26)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // No root-level .animation(value:) here: animating the
         // whole VStack animates header/composer layout whenever a
         // banner/card inserts, which reads as vertical shaking.
         .background(Theme.bg)
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
         // Thread drawer rides above everything, pulled in by a left
         // swipe on the list; hit testing stays off while closed so
         // chat interaction is untouched.
